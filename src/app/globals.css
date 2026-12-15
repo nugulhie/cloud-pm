@@ -3334,7 +3334,6 @@ form.management-form {
 }
 .github-label {
   border: 1px solid #dbe3ed;
-  border-left: 4px solid #94a3b8;
   border-radius: var(--radius-md);
   padding: 1px 7px;
   color: #334155;

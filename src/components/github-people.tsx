@@ -21,7 +21,7 @@ export default function GitHubPeople({ item }: { item: GitHubItem }) {
                   className="github-label"
                   key={label.name}
                   style={{
-                    borderLeftColor: /^[0-9a-f]{6}$/i.test(label.color)
+                    borderColor: /^[0-9a-f]{6}$/i.test(label.color)
                       ? `#${label.color}`
                       : undefined,
                   }}
