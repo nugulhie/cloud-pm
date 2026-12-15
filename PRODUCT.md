@@ -39,6 +39,12 @@ GitHub 조직의 PR·이슈·파일 변경을 PRD·정책·용어·태스크와 
 - 이메일·Slack 전송, 회사 SSO는 제공하지 않는다.
 - 미정: 기능(Feature)의 범위 정의, 위험 판정 임계값, revert 처리 방식.
 
+## Knowledge Ownership
+
+2026-12-11 사용자 결정: **모든 정책과 용어의 정본은 온톨로지에 둔다.** Cloud PM은 온톨로지에서 가져온 정책·용어를 조회·검색·참조하고, PRD·태스크·GitHub 항목과 연결해 변경 영향을 보여 준다. 정책·용어의 내용·정의·별칭·상태·의존관계를 Cloud PM의 독립 정본으로 관리하지 않는다.
+
+이 결정은 정책·용어의 관리 책임을 확정한 것이다. [프로젝트 YAML 연결과 태스크 상속](docs/project-configuration.md)을 지원하며, 원격 문서 수집·검색과 기존 로컬 작성 기능의 전환은 후속 단계다. PRD 작성·업무 상태·태스크·GitHub 연결은 현행 역할을 유지하며, 기획서 전체의 정본까지 이번 결정으로 변경하지 않는다. 참조 ID·버전·기존 데이터 전환과 조회 계약은 [정본 전환 결정](docs/knowledge-impact.md#온톨로지-정본-전환-결정-2026-12-11)을 따른다.
+
 ## Brand Commitments
 
 - 이름: 솔닥 Cloud PM. 솔닥 공식 로고 `public/brand/soldoc-logo.svg`(원본은 soldoc.co.kr의 공식 SVG)와 아이콘 `public/brand/soldoc-icon.png`를 사용한다.
