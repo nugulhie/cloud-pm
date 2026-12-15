@@ -17,7 +17,12 @@ import { Workflow } from "./workflow";
 import { taskWorkAlerts } from "./work-alerts";
 import { operationStatus } from "../operations/status";
 import { changeIssueAssignees } from "./issue-assignees";
-import { knowledgeInput, type KnowledgeEntry } from "./knowledge-model";
+import {
+  glossaryAliasMessage,
+  knowledgeFields,
+  validGlossaryAliases,
+  type KnowledgeEntry,
+} from "./knowledge-model";
 import { knowledgeImpact, knowledgeImpactQuery } from "./knowledge-impact";
 import { validatePolicyDependencies } from "./policy-dependencies";
 import { changeHistory } from "./history";
@@ -159,7 +164,7 @@ export class Service {
               .save(inputFields(requirementInput, entry.data), revision);
           if (entry.kind === "knowledge")
             return service.saveKnowledge(
-              inputFields(knowledgeInput, entry.data),
+              inputFields(knowledgeFields, entry.data),
               revision,
             );
           if (entry.kind === "milestone" || entry.kind === "release")
@@ -271,7 +276,7 @@ export class Service {
   }
   async saveKnowledge(input: unknown, revision?: number) {
     requireWrite(this.actor);
-    const value = knowledgeInput.parse(input);
+    const value = knowledgeFields.parse(input);
     return this.withTaskGraph(async (service) => {
       await service.store.query(
         "SELECT id FROM records WHERE workspace_id=$1 AND kind='knowledge' ORDER BY id FOR UPDATE",
@@ -284,6 +289,12 @@ export class Service {
       );
       if (old && old.data.kind !== value.kind)
         throw new DomainError("문서 종류는 변경할 수 없습니다.");
+      const aliases = value.aliases ?? old?.data.aliases ?? [];
+      if (
+        value.kind === "glossary" &&
+        !validGlossaryAliases(aliases, old?.data.aliases)
+      )
+        throw new DomainError(glossaryAliasMessage);
       if (
         value.kind === "glossary" &&
         documents.some(
@@ -307,7 +318,7 @@ export class Service {
             value.dependsOn ?? old?.data.dependsOn ?? [],
             documents,
           ),
-          aliases: [...new Set(value.aliases)],
+          aliases: [...new Set(aliases)],
           editor: this.actor.name,
         },
         this.actor.name,
@@ -1177,7 +1188,7 @@ export class Service {
           ? taskSchema
           : value.kind === "requirement"
             ? requirementInput
-            : knowledgeInput;
+            : knowledgeFields;
     const merged = { ...inputFields(schema, old.data), ...value.patch };
     if (
       value.kind === "task" &&

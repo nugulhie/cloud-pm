@@ -33,13 +33,33 @@ test("정책과 용어집을 작성·편집·검색하고 PRD에서 참조한다
   await page.getByRole("button", { name: "＋ 용어 등록" }).click();
   const term = page.getByRole("dialog", { name: "용어 등록", exact: true });
   await term.getByLabel("용어명", { exact: true }).fill(termName);
-  await term.getByLabel("별칭·약어", { exact: true }).fill("Invitation, 초청");
+  const aliases = term.getByLabel("별칭·약어", { exact: true });
+  const values = Array.from({ length: 21 }, (_, i) => `초청${suffix}-${i + 1}`);
+  const rejected = await request.post("/api/knowledge", {
+    data: {
+      data: {
+        id: `too-many-${suffix}`,
+        kind: "glossary",
+        name: termName,
+        content: "초대",
+        aliases: values,
+      },
+    },
+  });
+  expect(rejected.status()).toBe(400);
+  expect((await rejected.json()).error).toContain("최대 20개");
+  await aliases.fill(values.join(", "));
   await term
     .getByLabel("정의", { exact: true })
     .fill("워크스페이스 참여 권한을 전달하는 절차");
   await term.getByRole("button", { name: "용어 저장" }).click();
+  await expect(term.getByRole("alert")).toContainText("최대 20개");
+  await expect(aliases).toBeFocused();
+  await expect(aliases).toHaveValue(values.join(", "));
+  await aliases.fill(values.slice(0, 20).join(", "));
+  await term.getByRole("button", { name: "용어 저장" }).click();
   await expect(term).not.toBeVisible();
-  await page.getByRole("textbox", { name: "용어 검색" }).fill(termName);
+  await page.getByRole("textbox", { name: "용어 검색" }).fill(values[19]!);
   await expect(
     page.getByRole("heading", { name: termName, exact: true }),
   ).toBeVisible();
@@ -48,11 +68,16 @@ test("정책과 용어집을 작성·편집·검색하고 PRD에서 참조한다
   });
   await glossary.getByRole("button", { name: "편집", exact: true }).click();
   const edit = page.getByRole("dialog", { name: "용어 편집", exact: true });
+  await expect(edit.getByLabel("상태", { exact: true })).toHaveValue("draft");
+  await expect(edit.getByLabel("별칭·약어", { exact: true })).toHaveValue(
+    values.slice(0, 20).join(", "),
+  );
   await edit
     .getByLabel("정의", { exact: true })
     .fill("멤버에게 워크스페이스 참여 권한을 전달하는 절차");
   await edit.getByRole("button", { name: "용어 저장" }).click();
   await expect(edit).not.toBeVisible();
+  await expect(glossary).toBeVisible();
   await page.getByRole("button", { name: "PRD 관리", exact: true }).click();
   await page.getByRole("button", { name: "＋ PRD 작성" }).click();
   const prd = page.getByRole("dialog", { name: "PRD 작성", exact: true });

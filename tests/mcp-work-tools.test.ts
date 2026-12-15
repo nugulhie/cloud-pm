@@ -31,6 +31,103 @@ async function connect(service: Service) {
   };
 }
 
+test("MCP 용어 별칭 20개 한도와 상태 검색, 기존 별칭 및 PRD 참조 보존", async () => {
+  const store = new Store();
+  const service = new Service(store, { name: "planner", role: "write" });
+  const { client, call, raw, close } = await connect(service);
+  try {
+    const save = (await client.listTools()).tools.find(
+      (t) => t.name === "save_knowledge",
+    );
+    const data = save?.inputSchema.properties?.data as {
+      oneOf: {
+        properties: { kind: { const: string }; aliases: { maxItems: number } };
+      }[];
+    };
+    const glossary = data.oneOf.find(
+      (s) => s.properties.kind.const === "glossary",
+    );
+    assert.equal(glossary?.properties.aliases.maxItems, 20);
+    const term = {
+      id: "term",
+      kind: "glossary",
+      name: "PRD",
+      content: "제품 요구사항 문서",
+    };
+    const aliases = Array.from({ length: 21 }, (_, i) => `별칭${i + 1}`);
+    const over = await raw("save_knowledge", { data: { ...term, aliases } });
+    assert.equal(over.isError, true);
+    assert.match(JSON.stringify(over.content), /20개/);
+    assert.equal(await store.get("knowledge", term.id), undefined);
+
+    const twenty = aliases.slice(0, 20);
+    const created = await call("save_knowledge", {
+      data: { ...term, aliases: twenty },
+    });
+    assert.equal(created.data.status, "draft");
+    const change = { id: term.id, revision: created.revision };
+    assert.equal(
+      (await raw("update_knowledge_fields", { ...change, patch: { aliases } }))
+        .isError,
+      true,
+    );
+    const active = await call("update_knowledge_fields", {
+      ...change,
+      patch: { status: "active" },
+    });
+    assert.deepEqual(active.data.aliases, twenty);
+    assert.equal(
+      (await call("list_knowledge", { query: "별칭20", status: "active" }))[0]
+        .data.id,
+      term.id,
+    );
+
+    await service.saveProject({
+      id: "p",
+      name: "기획",
+      goal: "",
+      repositories: [],
+    });
+    await service.saveRequirement({
+      id: "r",
+      project: "p",
+      featureName: "예약",
+      glossaryIds: [term.id],
+    });
+    const deprecated = await call("save_knowledge", {
+      data: { ...term, status: "deprecated" },
+      revision: active.revision,
+    });
+    assert.deepEqual(deprecated.data.aliases, twenty);
+    assert.deepEqual(await call("list_knowledge", { status: "active" }), []);
+    assert.equal(
+      (await call("list_knowledge", { status: "deprecated" }))[0].data.id,
+      term.id,
+    );
+    assert.equal((await store.list("change-review")).length, 1);
+    await service.saveRequirement({
+      id: "r2",
+      project: "p",
+      featureName: "취소",
+      glossaryIds: [term.id],
+    });
+    assert.equal(
+      (await service.getKnowledgeImpact({ id: term.id })).summary.requirements,
+      2,
+    );
+    const cleared = await call("update_knowledge_fields", {
+      id: term.id,
+      revision: deprecated.revision,
+      patch: { aliases: [] },
+    });
+    assert.deepEqual(cleared.data.aliases, []);
+    assert.equal((await store.list("change-review")).length, 1);
+  } finally {
+    await close();
+    await store.close();
+  }
+});
+
 test("MCP 상세·부분 수정·일정·삭제 미리보기와 충돌/권한·직접 완료", async () => {
   const store = new Store();
   const service = new Service(store, {

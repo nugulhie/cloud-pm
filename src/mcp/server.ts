@@ -2,7 +2,11 @@ import { isDependencyBlocked } from "../core/dependencies";
 import { registerWorkTools } from "./work-tools";
 import { registerPlanningTools } from "./planning-tools";
 import { registerWorkflowTools } from "./workflow-tools";
-import { knowledgeInput } from "../core/knowledge-model";
+import {
+  glossaryAliasMessage,
+  knowledgeWriteInput,
+  knowledgeStatus,
+} from "../core/knowledge-model";
 import { knowledgeImpactQuery } from "../core/knowledge-impact";
 import { csvFileInput, csvImportInput } from "../core/requirement-csv";
 import { commentInput } from "../core/collaboration";
@@ -58,7 +62,7 @@ export function createMcpServer(service: Service) {
       inputSchema: {
         kind: z.enum(["policy", "glossary"]).optional(),
         query: z.string().max(300).optional(),
-        status: z.enum(["draft", "active", "deprecated"]).optional(),
+        status: knowledgeStatus.optional(),
       },
       annotations: read,
     },
@@ -98,10 +102,9 @@ export function createMcpServer(service: Service) {
     server.registerTool(
       "save_knowledge",
       {
-        description:
-          "정책·용어집 작성·수정. 정책의 dependsOn에 기준이 되는 정책 ID를 지정한다(최대 50개). 생략하면 기존 연결 유지, []로 해제. 순환·자기 참조는 거절. 편집자·일시는 자동 기록. 수정 시 revision 필요.",
+        description: `정책·용어집 작성·수정. ${glossaryAliasMessage} 정책의 dependsOn에 기준이 되는 정책 ID를 지정한다(최대 50개). aliases와 dependsOn은 생략하면 기존 값 유지, []로 해제. 순환·자기 참조는 거절. 편집자·일시는 자동 기록. 수정 시 revision 필요.`,
         inputSchema: {
-          data: knowledgeInput,
+          data: knowledgeWriteInput,
           revision: z.number().int().positive().optional(),
         },
       },

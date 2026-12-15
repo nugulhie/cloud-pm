@@ -7,7 +7,13 @@ import MarkdownBody from "./markdown-lazy";
 import KnowledgeImpactPanel from "./knowledge-impact-panel";
 import ReferencePicker from "./reference-picker";
 import { policyGraph, policyDependents } from "../core/policy-dependencies";
-import { knowledgeStates, type KnowledgeEntry } from "../core/knowledge-model";
+import {
+  glossaryAliasLimit,
+  glossaryAliasMessage,
+  knowledgeStates,
+  validGlossaryAliases,
+  type KnowledgeEntry,
+} from "../core/knowledge-model";
 import type { Stored } from "../core/model";
 export default function KnowledgePanel({
   kind,
@@ -79,6 +85,19 @@ export default function KnowledgePanel({
     event.preventDefault();
     const draftForm = event.currentTarget;
     const f = new FormData(draftForm);
+    const rawAliases = String(f.get("aliases") ?? "");
+    const aliases =
+      kind === "glossary" && rawAliases !== editing?.data.aliases.join(", ")
+        ? rawAliases
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+    if (aliases && !validGlossaryAliases(aliases, editing?.data.aliases)) {
+      setError(`${glossaryAliasMessage} 현재 ${aliases.length}개입니다.`);
+      draftForm.querySelector<HTMLInputElement>('[name="aliases"]')?.focus();
+      return;
+    }
     await run(async () => {
       await api("knowledge", {
         revision: editing?.revision,
@@ -88,10 +107,7 @@ export default function KnowledgePanel({
           name: String(f.get("name")),
           content: String(f.get("content")),
           category: String(f.get("category")),
-          aliases: String(f.get("aliases") ?? "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
+          aliases,
           owner: String(f.get("owner")),
           remarks: String(f.get("remarks")),
           status: String(f.get("status")),
@@ -313,10 +329,17 @@ export default function KnowledgePanel({
                   <input
                     name="aliases"
                     defaultValue={editing?.data.aliases.join(", ")}
-                    placeholder="쉼표로 구분 · 예: PRD, 제품 요구사항 문서"
-                    maxLength={3000}
+                    placeholder="PRD, 제품 요구사항 문서"
+                    aria-describedby="glossary-alias-help"
                   />
                 </label>
+              )}
+              {kind === "glossary" && (
+                <small id="glossary-alias-help" className="muted">
+                  {(editing?.data.aliases.length ?? 0) > glossaryAliasLimit
+                    ? `저장된 ${editing?.data.aliases.length}개는 유지됩니다. 별칭을 수정할 때는 ${glossaryAliasLimit}개 이하로 정리하세요.`
+                    : `쉼표로 구분해 최대 ${glossaryAliasLimit}개까지 입력하세요. 각 별칭은 100자까지 작성할 수 있습니다.`}
+                </small>
               )}
               <label>
                 {kind === "policy" ? "정책 내용" : "정의"}

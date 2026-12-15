@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { id, projectSchema, taskSchema } from "./model";
 import { requirementInput } from "./requirement-model";
-import { knowledgeInput } from "./knowledge-model";
+import { knowledgeFields } from "./knowledge-model";
 
 // Creation defaults must never fill omitted patch fields (Zod 4 partial keeps them).
 function patchSchema(schema: { shape: Record<string, z.ZodType> }) {
@@ -22,7 +22,7 @@ export const entityPatchSchemas = {
     taskSchema.omit({ id: true, project: true, feature: true }),
   ),
   requirement: patchSchema(requirementInput.omit({ id: true, project: true })),
-  knowledge: patchSchema(knowledgeInput.omit({ id: true, kind: true })),
+  knowledge: patchSchema(knowledgeFields.omit({ id: true, kind: true })),
 };
 const identity = { id, revision: z.number().int().positive() };
 export const entityPatchInput = z
