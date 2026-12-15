@@ -42,6 +42,8 @@ function fixture(
       return Response.json({ default_branch: "release/main" });
     if (url.pathname.includes("/git/ref/"))
       return Response.json({ object: { type: "commit", sha } });
+    if (url.pathname.endsWith("/contents/.cloud-pm/project.yaml"))
+      return new Response("", { status: 404 });
     if (url.pathname === "/repos/org/config/contents/.cloud-pm/tasks") {
       if (options.listingStatus)
         return new Response("", { status: options.listingStatus });

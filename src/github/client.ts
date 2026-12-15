@@ -7,6 +7,11 @@ import {
 import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { parseTaskYaml, type PullRequestSnapshot } from "../completion/index";
+import {
+  parseProjectYaml,
+  projectConfigurationPath,
+  type RepositoryConfiguration,
+} from "../configuration/project";
 
 const repositorySchema = z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/);
 const shaSchema = z.string().regex(/^[a-f0-9]{40}$/i);
@@ -289,7 +294,7 @@ export class GitHubClient {
     };
   }
 
-  async loadTasks(repository: string) {
+  async loadTasks(repository: string): Promise<RepositoryConfiguration> {
     repositorySchema.parse(repository);
     const repo = z
       .object({ default_branch: z.string().min(1) })
@@ -303,6 +308,7 @@ export class GitHubClient {
       // 커밋이 없는 새 저장소에는 YAML 색인도 없다. 다른 409는 재시도한다.
       if (!(error instanceof GitHubError && error.emptyRepository)) throw error;
       return {
+        formatVersion: 2,
         repository,
         branch: repo.default_branch,
         commitSha: "",
@@ -317,62 +323,121 @@ export class GitHubClient {
       .parse(rawRef);
     const commitSha = ref.object.sha;
     // 모든 파일은 같은 커밋에서 읽어 기본 브랜치 이동 중에도 설정을 일관되게 유지한다.
-    const entries = z
-      .array(entrySchema)
-      .parse(
+    const index: RepositoryConfiguration = {
+      formatVersion: 2,
+      repository,
+      branch: repo.default_branch,
+      commitSha,
+      tasks: [],
+      errors: [],
+    };
+    const source = (path: string) => ({
+      repository,
+      branch: repo.default_branch,
+      commitSha,
+      path,
+    });
+    const readFile = async (path: string) => {
+      const file = fileSchema.parse(
         await this.get(
-          `/repos/${repository}/contents/.cloud-pm/tasks?ref=${commitSha}`,
+          `/repos/${repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${commitSha}`,
         ),
       );
+      const content = Buffer.from(file.content, "base64");
+      if (content.length !== file.size)
+        throw new Error("설정 파일 크기가 일치하지 않습니다.");
+      return content.toString("utf8");
+    };
+    let projectMissing = false;
+    try {
+      const definition = parseProjectYaml(
+        await readFile(projectConfigurationPath),
+      );
+      index.project = { definition, source: source(projectConfigurationPath) };
+      index.tasks.push(
+        ...definition.tasks.map((entry) => ({
+          definition: {
+            ...entry,
+            version: definition.version,
+            workspace: definition.workspace,
+            project: definition.project,
+          },
+          source: source(projectConfigurationPath),
+        })),
+      );
+    } catch (error) {
+      if (error instanceof GitHubRateLimitError) throw error;
+      if (error instanceof GitHubError) {
+        if (error.status !== 404) throw error;
+        projectMissing = true;
+      } else
+        index.errors.push({
+          path: projectConfigurationPath,
+          message: "프로젝트 설정 파일 조회 또는 YAML 검증 실패",
+        });
+    }
+    let entries: z.infer<typeof entrySchema>[];
+    try {
+      entries = z
+        .array(entrySchema)
+        .parse(
+          await this.get(
+            `/repos/${repository}/contents/.cloud-pm/tasks?ref=${commitSha}`,
+          ),
+        );
+    } catch (error) {
+      if (!(error instanceof GitHubError && error.status === 404)) throw error;
+      if (projectMissing) throw error;
+      entries = [];
+    }
     if (entries.length >= 1000)
       throw new Error(
         "설정 디렉터리의 완전한 조회를 보장할 수 없습니다. 1000개 미만으로 유지하세요.",
       );
-    const tasks = [];
-    const errors: { path: string; message: string }[] = [];
+    const { tasks, errors } = index;
     for (const entry of entries) {
       if (entry.type !== "file" || !/\.ya?ml$/i.test(entry.name)) continue;
       const path = `.cloud-pm/tasks/${entry.name}`;
       if (entry.path !== path || entry.name.includes("/"))
         throw new Error("잘못된 설정 파일 경로입니다.");
       try {
-        const file = fileSchema.parse(
-          await this.get(
-            `/repos/${repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${commitSha}`,
-          ),
-        );
-        const content = Buffer.from(file.content, "base64");
-        if (content.length !== file.size)
-          throw new Error("설정 파일 크기가 일치하지 않습니다.");
         tasks.push({
-          definition: parseTaskYaml(content.toString("utf8")),
-          source: { repository, branch: repo.default_branch, commitSha, path },
+          definition: parseTaskYaml(await readFile(path)),
+          source: source(path),
         });
       } catch (error) {
         if (error instanceof GitHubRateLimitError) throw error;
         errors.push({ path, message: "설정 파일 조회 또는 YAML 검증 실패" });
       }
     }
-    const counts = new Map<string, number>();
-    for (const task of tasks)
-      counts.set(
-        task.definition.task,
-        (counts.get(task.definition.task) ?? 0) + 1,
-      );
     const validTasks = tasks.filter((task) => {
-      if (counts.get(task.definition.task)! > 1) {
+      const d = task.definition;
+      if (
+        tasks.some(
+          (other) =>
+            other !== task &&
+            other.definition.task === d.task &&
+            other.definition.project === d.project &&
+            (!other.definition.workspace ||
+              !d.workspace ||
+              other.definition.workspace === d.workspace),
+        )
+      ) {
         errors.push({
           path: task.source.path,
           message: `중복 태스크 식별자: ${task.definition.task}`,
+        });
+        (index.conflicts ??= []).push({
+          task: d.task,
+          project: d.project,
+          ...(d.workspace ? { workspace: d.workspace } : {}),
         });
         return false;
       }
       return true;
     });
     return {
-      repository,
-      branch: repo.default_branch,
-      commitSha,
+      ...index,
       tasks: validTasks,
       errors,
     };

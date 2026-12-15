@@ -15,7 +15,11 @@ export const taskSchema = z.strictObject({
   version: z.literal(1),
   task: identifier,
   project: identifier,
-  feature: identifier,
+  workspace: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,100}$/)
+    .optional(),
+  feature: identifier.optional(),
   completion: z.union([
     z.strictObject({ all: z.array(rule).min(1).max(100) }),
     z.strictObject({ any: z.array(rule).min(1).max(100) }),
@@ -25,9 +29,9 @@ export type TaskDefinition = z.infer<typeof taskSchema>;
 export type PullRequestRule = z.infer<typeof rule>["pull_request"];
 export type ResultState = "satisfied" | "unsatisfied" | "unknown";
 
-export function parseTaskYaml(source: string): TaskDefinition {
+export function parseYaml(source: string): unknown {
   if (Buffer.byteLength(source, "utf8") > 64 * 1024) {
-    throw new Error("태스크 YAML은 64 KiB 이하여야 합니다.");
+    throw new Error("YAML은 64 KiB 이하여야 합니다.");
   }
   const document = parseDocument(source, { uniqueKeys: true, strict: true });
   if (document.errors.length || document.warnings.length) {
@@ -37,7 +41,11 @@ export function parseTaskYaml(source: string): TaskDefinition {
         .join("\n"),
     );
   }
-  return taskSchema.parse(document.toJS({ maxAliasCount: 0 }));
+  return document.toJS({ maxAliasCount: 0 });
+}
+
+export function parseTaskYaml(source: string): TaskDefinition {
+  return taskSchema.parse(parseYaml(source));
 }
 
 export interface PullRequestSnapshot {

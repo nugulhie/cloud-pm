@@ -1,0 +1,29 @@
+purpose:
+  stands_in_for: GitHub REST 저장소 기본 브랜치·커밋 참조·Contents API와 PR 상태 조회.
+  unblocks: 실제 GitHub 변경 없이 프로젝트 YAML 색인·태스크 상속·완료 판정과 기존 개별 YAML 호환성을 확인한다.
+assumptions:
+  - id: configuration-at-one-commit
+    status: supported
+    claim: 이 모의 환경에서 프로젝트 파일과 개별 태스크 목록·파일을 같은 기본 브랜치 커밋 SHA로 요청한다.
+    reason: 모의 서버는 Contents 요청의 ref가 고정 SHA와 다르면 422를 반환하며 정상·기존 파일 경로가 통과했다.
+    verification: 2026-12-11 로컬 HTTP 시뮬레이션에서 24개 요청을 모의 처리하고 실제 외부 전달은 0개였다. 프로젝트 파일만 있는 저장소와 개별 파일만 있는 저장소를 모두 조회했다.
+    source: tests/project-configuration-simulation.ts; postman/mocks/github-project-configuration/default.js; .data/project-config-20261211/simulation-verified.ndjson
+    updated_at: "2026-12-11"
+  - id: configuration-failure-and-duplicates
+    status: supported
+    claim: 이 모의 환경에서 중복 완료 조건·잘못된 프로젝트 YAML·403 설정 조회 실패는 정상 완료 조건으로 처리되지 않는다.
+    reason: 실제 GitHubClient를 HTTP 모의 서버에 연결해 중복 두 항목 제외·파일 오류 반환·403 예외를 확인했다.
+    verification: 2026-12-11 같은 실행에서 duplicate·invalid·denied 저장소를 조회했다. 프로젝트 설정으로 등록 작업만 자동 완료됐으며 목록에 없는 작업은 상태를 유지하고 공통 온톨로지 연결만 상속했다.
+    source: tests/project-configuration-simulation.ts; src/github/client.ts; src/core/service.ts
+    updated_at: "2026-12-11"
+  - id: ontology-live-documents
+    status: unknown
+    claim: 설정한 온톨로지 프로젝트 UUID로 정책·용어 원문을 조회할 수 있다.
+    reason: 이번 구현은 연결 설정·상속까지이며 원격 서비스 API·권한·자격 증명을 연결하지 않았다. 서비스 제안서는 확정된 운영 API라는 근거가 아니다.
+    verification: 2026-12-11 Cloud PM 조회는 availability=not_checked를 반환하는 것을 확인했다. 온톨로지 실서비스 요청은 실행하지 않았다.
+    source: docs/project-configuration.md; docs/knowledge-impact.md; src/core/project-configuration.ts
+    updated_at: "2026-12-11"
+fingerprints:
+  - git_sha: 4f49cd0
+    postman_version: 1.80.0
+    note: 2026-12-11 프로젝트 설정 구현과 기존 문서·디자인 변경이 있는 로컬 작업 트리. 소유자 모의 검색은 CLI 비로그인으로 생략했으며 기존 GitHub Contents 응답 형태에 맞춘 자체 모의를 사용했다. 운영 서비스 검증을 의미하지 않는다.

@@ -16,6 +16,11 @@ import {
 import { evaluateTask, type PullRequestSnapshot } from "../completion/index";
 import { GitHubRateLimitError } from "./rate-limit";
 import {
+  configurationMatchesTask,
+  configurationDuplicates,
+  configurationKey,
+} from "../configuration/project";
+import {
   auditRepository,
   recordSourceAvailability,
   type Checkpoint,
@@ -27,7 +32,12 @@ export async function cacheCompletionIndex(
   store: Store,
   index: CompletionIndex,
 ) {
-  await store.upsert("completion-config", index.repository, index, actor);
+  await store.upsert(
+    "completion-config",
+    index.repository,
+    { ...index, formatVersion: 2 },
+    actor,
+  );
 }
 
 export class GitHubChanges {
@@ -39,8 +49,8 @@ export class GitHubChanges {
     const queue = new SyncQueue(this.store);
     await queue.recoverLegacy();
     const indexes = new Set(
-      (await this.store.list<CompletionIndex>("completion-config")).map(
-        (r) => r.data.repository,
+      (await this.store.list<CompletionIndex>("completion-config")).map((r) =>
+        r.data.formatVersion === 2 ? r.data.repository : "",
       ),
     );
     const repositories = await this.store.list<{ name: string }>("repository");
@@ -53,7 +63,7 @@ export class GitHubChanges {
         continue;
       // 구버전 데이터에는 YAML 색인만 한 번 보충한다. 이슈·PR 전체 수집은 하지 않는다.
       await queue.enqueue(
-        `config-bootstrap-v1:${repository}`,
+        `config-bootstrap-v2:${repository}`,
         "config_bootstrap",
         repository,
         { version: 1, type: "config" },
@@ -366,13 +376,10 @@ export class GitHubChanges {
     const indexes = (
       await this.store.list<CompletionIndex>("completion-config")
     ).map((r) => r.data);
-    const counts = new Map<string, number>();
-    for (const index of indexes)
-      for (const config of index.tasks)
-        counts.set(
-          config.definition.task,
-          (counts.get(config.definition.task) ?? 0) + 1,
-        );
+    const definitions = indexes.flatMap((index) => [
+      ...index.tasks.map((config) => config.definition),
+      ...(index.conflicts ?? []),
+    ]);
     const workspaceIds = [
       ...new Set([
         "main",
@@ -384,6 +391,7 @@ export class GitHubChanges {
       ]),
     ];
     for (const id of workspaceIds) {
+      const duplicates = configurationDuplicates(definitions, id);
       const scoped = this.store.forWorkspace(id);
       const projects = (await scoped.list<Project>("project")).map(
         (r) => r.data,
@@ -391,6 +399,7 @@ export class GitHubChanges {
       for (const index of indexes)
         for (const config of index.tasks) {
           const d = config.definition;
+          if (d.workspace && d.workspace !== id) continue;
           const rules =
             "all" in d.completion ? d.completion.all : d.completion.any;
           if (
@@ -402,13 +411,12 @@ export class GitHubChanges {
             )
           )
             continue;
-          if (counts.get(d.task) !== 1) continue;
+          if (duplicates.has(configurationKey(d))) continue;
           const task = await scoped.get<Task>("task", d.task);
           const project = projects.find((p) => p.id === d.project);
           if (
             !task ||
-            task.data.project !== d.project ||
-            task.data.feature !== d.feature ||
+            !configurationMatchesTask(d, task.data, id) ||
             !project?.repositories.includes(index.repository) ||
             rules.some(
               (r) =>

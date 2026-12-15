@@ -1,0 +1,8 @@
+simulation: github-project-configuration
+routing: path
+mocks:
+  - name: github-project-configuration
+    routeKey: github
+    origin:
+      - api.github.com
+    path: postman/mocks/github-project-configuration

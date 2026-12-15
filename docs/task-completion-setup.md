@@ -4,10 +4,13 @@ GitHub App 연동에는 별도 GitHub Actions 워크플로나 Actions Secret이 
 
 ## 기본 브랜치에 완료 조건 등록
 
-태스크 상세의 내부 프로젝트·기능·태스크 ID를 사용해 저장소의 `.cloud-pm/tasks/<태스크ID>.yaml`에 저장합니다. 기본 브랜치에 반영되어야 서버가 읽습니다. `ADMIN-001` 같은 표시 번호와 `ADMIN` 같은 5자리 프로젝트 기능 식별자는 이 파일의 내부 ID를 대신하지 않습니다.
+프로젝트 공통 설정은 [`.cloud-pm/project.yaml`](project-configuration.md)에 한 번 작성합니다. `tasks` 배열에 필요한 완료 조건을 모으면 `version`·`workspace`·`project`를 반복하지 않아도 됩니다. 온톨로지 연결은 이 목록에 없는 태스크에도 적용됩니다.
+
+기존 개별 파일은 태스크 상세의 내부 프로젝트·태스크 ID로 `.cloud-pm/tasks/<태스크ID>.yaml`에 저장합니다. `feature`는 기존 기능 구분이 필요한 경우만 지정하며 `workspace` 명시를 권장합니다. 기본 브랜치에 반영되어야 서버가 읽습니다. `ADMIN-001` 같은 표시 번호와 `ADMIN` 같은 5자리 프로젝트 기능 식별자는 이 파일의 내부 ID를 대신하지 않습니다.
 
 ```yaml
 version: 1
+workspace: main
 task: TASK-123
 project: customer-platform
 feature: social-login

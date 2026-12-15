@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Service } from "../core/service";
+import {
+  projectConfigurationQuery,
+  taskConfigurationQuery,
+} from "../core/project-configuration";
 import { DomainError, id } from "../core/model";
 import { entityPatchSchemas } from "../core/entity-patch";
 import { asanaFileInput, asanaImportInput } from "../core/asana-file";
@@ -37,6 +41,26 @@ function missing(): never {
 }
 
 export function registerWorkTools(server: McpServer, service: Service) {
+  server.registerTool(
+    "get_project_configuration",
+    {
+      description:
+        "프로젝트 공통 YAML·온톨로지 연결과 커밋 출처·충돌 상태 조회. 원격 정책·용어를 조회하거나 현재 유효성을 보증하지 않는다.",
+      inputSchema: projectConfigurationQuery.shape,
+      annotations: read,
+    },
+    async (input) => result(await service.getProjectConfiguration(input)),
+  );
+  server.registerTool(
+    "get_task_configuration",
+    {
+      description:
+        "태스크가 프로젝트에서 상속한 온톨로지 연결과 개별·프로젝트 YAML 완료 조건 조회. 설정 충돌은 적용하지 않는다.",
+      inputSchema: taskConfigurationQuery.shape,
+      annotations: read,
+    },
+    async (input) => result(await service.getTaskConfiguration(input)),
+  );
   server.registerTool(
     "list_projects",
     {

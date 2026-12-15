@@ -61,6 +61,17 @@ import { ensureProjectPrefixes, suggestProjectPrefix } from "./project-prefix";
 import { cacheCompletionIndex } from "../github/changes";
 import { GitHubRateLimitError } from "../github/rate-limit";
 import { collectRepository } from "../github/items";
+import {
+  configurationMatchesTask,
+  configurationDuplicates,
+  configurationKey,
+} from "../configuration/project";
+import {
+  readProjectConfiguration,
+  projectConfigurationQuery,
+  taskConfigurationQuery,
+  configurationProject,
+} from "./project-configuration";
 type TaskWriteContext = {
   tasks: Task[];
   byId: Map<string, Task>;
@@ -70,6 +81,22 @@ type TaskWriteContext = {
   authorizedProjects: Set<string>;
 };
 export class Service {
+  async getProjectConfiguration(input: unknown) {
+    const { project: projectId } = projectConfigurationQuery.parse(input);
+    const project = await configurationProject(this.store, projectId);
+    if (!this.canProject(project.data))
+      throw new DomainError("항목이 없거나 접근할 수 없습니다.", 404);
+    return readProjectConfiguration(this.store, project.data);
+  }
+  async getTaskConfiguration(input: unknown) {
+    const { task: taskId } = taskConfigurationQuery.parse(input);
+    const task = await this.store.get<Task>("task", taskId);
+    if (!task) throw new DomainError("항목이 없거나 접근할 수 없습니다.", 404);
+    const project = await configurationProject(this.store, task.data.project);
+    if (!this.canProject(project.data))
+      throw new DomainError("항목이 없거나 접근할 수 없습니다.", 404);
+    return readProjectConfiguration(this.store, project.data, task.data);
+  }
   async operations() {
     return operationStatus(this.store, this.actor);
   }
@@ -997,11 +1024,7 @@ export class Service {
       );
     if (t.yaml) {
       const definition = parseTaskYaml(t.yaml);
-      if (
-        definition.task !== t.id ||
-        definition.project !== t.project ||
-        definition.feature !== t.feature
-      )
+      if (!configurationMatchesTask(definition, t, this.store.workspaceId))
         throw new DomainError("YAML과 태스크의 식별자가 일치해야 합니다.");
     }
     const saved = await this.store.save(
@@ -1695,18 +1718,23 @@ export class Service {
           loaded.push(index);
         } catch (error) {
           if (error instanceof GitHubRateLimitError) throw error;
-          if (error instanceof GitHubError && error.status === 404)
+          if (error instanceof GitHubError && error.status === 404) {
+            // 파일 부재·권한 변경을 구분할 수 없어도 과거 연결을 계속 적용하지 않는다.
+            await cacheCompletionIndex(this.store, {
+              repository: repo,
+              branch: "",
+              commitSha: "",
+              tasks: [],
+              errors: [],
+            });
             run.warnings.push(`${repo}: YAML 설정 경로 없음 또는 접근 불가`);
-          else run.errors.push(`${repo}: YAML 조회 실패`);
+          } else run.errors.push(`${repo}: YAML 조회 실패`);
         }
       }
-      const counts = new Map<string, number>();
-      for (const l of loaded)
-        for (const t of l.tasks)
-          counts.set(
-            t.definition.task,
-            (counts.get(t.definition.task) ?? 0) + 1,
-          );
+      const definitions = loaded.flatMap((l) => [
+        ...l.tasks.map((t) => t.definition),
+        ...(l.conflicts ?? []),
+      ]);
       const workspaceIds =
         !this.actor.userId && !this.actor.workspaceId
           ? [
@@ -1724,6 +1752,10 @@ export class Service {
         this.store.forWorkspace(id),
       );
       for (const evaluationStore of evaluationStores) {
+        const duplicates = configurationDuplicates(
+          definitions,
+          evaluationStore.workspaceId,
+        );
         const projects = (
           await evaluationStore.list<Project>("project")
         ).filter((p) => this.canProject(p.data));
@@ -1733,7 +1765,9 @@ export class Service {
           );
           for (const config of l.tasks) {
             const d = config.definition;
-            if (counts.get(d.task)! > 1) {
+            if (d.workspace && d.workspace !== evaluationStore.workspaceId)
+              continue;
+            if (duplicates.has(configurationKey(d))) {
               run.errors.push(`${d.task}: 저장소 간 중복 설정`);
               continue;
             }
@@ -1741,8 +1775,11 @@ export class Service {
             if (!task && evaluationStores.length > 1) continue;
             if (
               !task ||
-              task.data.project !== d.project ||
-              task.data.feature !== d.feature
+              !configurationMatchesTask(
+                d,
+                task.data,
+                evaluationStore.workspaceId,
+              )
             ) {
               run.errors.push(
                 `${d.task}: 등록된 태스크·프로젝트·기능과 불일치`,

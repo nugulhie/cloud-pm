@@ -207,6 +207,8 @@ test("DB·공통 서비스·MCP 통합", async (t) => {
             return Response.json({ default_branch: "main" });
           if (u.pathname.includes("/git/ref/"))
             return Response.json({ object: { type: "commit", sha } });
+          if (u.pathname.endsWith("/contents/.cloud-pm/project.yaml"))
+            return new Response("", { status: 404 });
           if (u.pathname === "/repos/org/config/contents/.cloud-pm/tasks")
             return Response.json([
               {

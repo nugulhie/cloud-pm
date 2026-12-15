@@ -23,6 +23,17 @@ async function handle(request: Request, { path }: { path: string[] }) {
     const service = await serviceFor(request);
     const route = path.join("/");
     if (request.method === "GET") {
+      if (route === "projects/configuration" || route === "tasks/configuration")
+        return NextResponse.json(
+          await (route === "projects/configuration"
+            ? service.getProjectConfiguration(
+                Object.fromEntries(new URL(request.url).searchParams),
+              )
+            : service.getTaskConfiguration(
+                Object.fromEntries(new URL(request.url).searchParams),
+              )),
+          { headers: { "Cache-Control": "no-store" } },
+        );
       if (route === "operations")
         return NextResponse.json(await service.operations(), {
           headers: { "Cache-Control": "no-store" },
