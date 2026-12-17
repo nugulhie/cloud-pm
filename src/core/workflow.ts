@@ -1,3 +1,5 @@
+import { knowledgeHistoryAccess } from "../ontology/storage";
+import { inKnowledgeProject } from "./knowledge-model";
 import { changeTargetId } from "./change-reviews";
 import { publishWorkAlert } from "./work-alerts";
 import { createHash, randomUUID } from "node:crypto";
@@ -32,6 +34,30 @@ export const scheduleInput = z.strictObject({
     .max(365)
     .refine((v) => v !== 0),
 });
+// 재연결 후 수집 번호는 다시 1부터 시작할 수 있다. 업무 필드까지 같아야 같은 검토 원본이다.
+function currentDocumentRevision(
+  review: ChangeReviewRecord,
+  documents: Snapshot["knowledge"],
+) {
+  const row = documents.find(
+    (k) =>
+      k.data.id === review.sourceId &&
+      inKnowledgeProject(k.data, review.project),
+  );
+  if (!row) return null;
+  if (review.ontologyDocId) {
+    if (row.data.ontology?.docId !== review.ontologyDocId) return null;
+    const fields = row.data as Record<string, unknown>;
+    if (
+      Object.entries(review.after).some(
+        ([key, value]) =>
+          JSON.stringify(fields[key] ?? null) !== JSON.stringify(value),
+      )
+    )
+      return null;
+  }
+  return row.revision;
+}
 const terminal = (t: Task) => ["done", "canceled"].includes(t.status);
 export class Workflow {
   constructor(
@@ -105,9 +131,14 @@ export class Workflow {
           limit: z.coerce.number().int().min(1).max(50).default(20),
         })
         .parse(input);
-      const all = (await rows<ChangeReviewRecord>("change-review")).sort(
-        (a, b) => b.data.createdAt.localeCompare(a.data.createdAt),
-      );
+      const canRead = await knowledgeHistoryAccess(this.store, data.knowledge);
+      const all = (await rows<ChangeReviewRecord>("change-review"))
+        .filter(
+          ({ data: r }) =>
+            r.sourceKind !== "knowledge" ||
+            canRead(r.sourceId, r.project, r.ontologyDocId),
+        )
+        .sort((a, b) => b.data.createdAt.localeCompare(a.data.createdAt));
       const selected = all.slice(page.offset, page.offset + page.limit),
         ids = selected.map((r) => r.data.id);
       const targets = ids.length
@@ -129,18 +160,10 @@ export class Workflow {
               .map((t) => ({ ...t.data.target, recordRevision: t.revision })),
           },
           sourceCurrentRevision:
-            (
-              data.knowledge.find(
-                (k) =>
-                  r.data.sourceKind === "knowledge" &&
-                  k.data.id === r.data.sourceId,
-              ) ??
-              data.requirements.find(
-                (k) =>
-                  r.data.sourceKind === "requirement" &&
-                  k.data.id === r.data.sourceId,
-              )
-            )?.revision ?? null,
+            r.data.sourceKind === "knowledge"
+              ? currentDocumentRevision(r.data, data.knowledge)
+              : (data.requirements.find((k) => k.data.id === r.data.sourceId)
+                  ?.revision ?? null),
         })),
         nextOffset:
           page.offset + page.limit < all.length
@@ -366,6 +389,17 @@ export class Workflow {
           value.targetRecordRevision,
         ),
         target = targetRow.data.target;
+      const documents =
+        row.data.sourceKind === "knowledge"
+          ? (await this.snapshot()).knowledge
+          : [];
+      if (row.data.sourceKind === "knowledge") {
+        const canRead = await knowledgeHistoryAccess(this.store, documents);
+        if (
+          !canRead(row.data.sourceId, row.data.project, row.data.ontologyDocId)
+        )
+          throw new DomainError("원본에 접근할 수 없습니다.", 404);
+      }
       if (targetRow.data.review !== value.id)
         throw new DomainError("검토 대상이 없습니다.", 404);
       if (!target) throw new DomainError("검토 대상이 없습니다.", 404);
@@ -374,11 +408,12 @@ export class Workflow {
         target.reviewerId = value.reviewerId;
       } else this.mayReview(target.reviewerId);
       if (value.status && value.status !== "pending") {
-        const source = await this.store.get(
-          row.data.sourceKind,
-          row.data.sourceId,
-        );
-        if (source?.revision !== row.data.sourceRevision)
+        const currentRevision =
+          row.data.sourceKind === "knowledge"
+            ? currentDocumentRevision(row.data, documents)
+            : (await this.store.get(row.data.sourceKind, row.data.sourceId))
+                ?.revision;
+        if (currentRevision !== row.data.sourceRevision)
           throw new DomainError(
             "원본에 후속 변경이 있습니다. 최신 변경 검토를 사용하세요.",
             409,

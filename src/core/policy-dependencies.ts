@@ -89,3 +89,16 @@ export function validatePolicyDependencies(
   }
   return unique;
 }
+
+// 전환한 기준 정책이 이 프로젝트에서 보이지 않으면 그 정책을 간접 참조하는 문서도 새로 연결할 수 없다.
+export function unavailablePolicies(rows: Stored<KnowledgeEntry>[]) {
+  const { policies, reverse } = policyGraph(rows);
+  const blocked = new Set<string>();
+  for (const { data } of policies.values()) {
+    if (data.dependsOn?.some((id) => !policies.has(id))) blocked.add(data.id);
+  }
+  for (const id of blocked) {
+    for (const dependent of reverse.get(id) ?? []) blocked.add(dependent);
+  }
+  return blocked;
+}

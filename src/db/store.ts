@@ -25,6 +25,12 @@ ALTER TABLE sync_jobs ADD COLUMN IF NOT EXISTS payload JSONB;
 ALTER TABLE sync_jobs ADD COLUMN IF NOT EXISTS target_key TEXT;
 CREATE INDEX IF NOT EXISTS sync_jobs_ready ON sync_jobs(status,available_at);
 CREATE TABLE IF NOT EXISTS sync_leases (name TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE IF NOT EXISTS ontology_service_state (
+ credential TEXT PRIMARY KEY, retry_at TIMESTAMPTZ, generation BIGINT NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ontology_cache (
+ workspace_id TEXT NOT NULL,project_id TEXT NOT NULL,connection_revision INTEGER NOT NULL,
+ credential TEXT NOT NULL,status TEXT NOT NULL,checked_at TIMESTAMPTZ,
+ retry_at TIMESTAMPTZ,snapshot JSONB,PRIMARY KEY(workspace_id,project_id));
 CREATE TABLE IF NOT EXISTS app_users (
  id TEXT PRIMARY KEY,login TEXT UNIQUE NOT NULL,display_name TEXT NOT NULL,password_hash TEXT NOT NULL,
  github_cipher TEXT NOT NULL,github_last4 TEXT NOT NULL,repositories JSONB NOT NULL DEFAULT '[]',permissions_at TIMESTAMPTZ NOT NULL DEFAULT now(),

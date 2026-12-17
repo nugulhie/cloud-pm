@@ -6192,3 +6192,229 @@ main > header {
     font-size: 16px;
   }
 }
+
+/* 프로젝트 연결과 원본 대조 */
+.management-project {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto auto auto;
+}
+.ontology-settings,
+.ontology-current,
+.ontology-create,
+.ontology-settings label,
+.ontology-source {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ontology-settings {
+  gap: 18px;
+  font-size: var(--text-body);
+  line-height: 1.6;
+}
+.ontology-settings :is(h3, p, ul, pre),
+.ontology-comparison section > strong {
+  margin: 0;
+}
+.ontology-settings :is(input, textarea, select),
+.ontology-query input,
+.ontology-strip select {
+  max-width: 100%;
+  min-width: 0;
+}
+.ontology-settings :is(code, small),
+.ontology-candidates p,
+.ontology-source,
+.ontology-strip {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.ontology-strip,
+.ontology-query,
+.ontology-settings .actions,
+.ontology-settings li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ontology-strip,
+.ontology-settings .actions {
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.ontology-strip {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ontology-strip select {
+  width: auto;
+}
+.ontology-strip .actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.knowledge-card {
+  display: flex;
+  flex-direction: column;
+}
+.knowledge-card > .section-title {
+  margin: 0;
+}
+.knowledge-card > p {
+  margin: 10px 0 0;
+}
+.knowledge-card > details {
+  margin: 12px 0;
+}
+.knowledge-card > .policy-dependency-preview {
+  margin: 0 0 12px;
+}
+.knowledge-card > .knowledge-card-footer {
+  margin-top: auto;
+}
+.knowledge-card > code {
+  font-size: var(--text-caption);
+}
+.knowledge-card .text-button,
+.knowledge-card summary,
+.ontology-settings .text-button {
+  color: var(--brand-deep);
+}
+.ontology-query input {
+  flex: 1;
+}
+.ontology-settings ul {
+  list-style: none;
+  padding: 0;
+}
+.ontology-settings li {
+  justify-content: space-between;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ontology-settings li:first-child {
+  border-top: 1px solid var(--line);
+}
+.ontology-settings li > div {
+  min-width: 0;
+}
+.ontology-settings li > :last-child {
+  flex-shrink: 0;
+}
+.ontology-candidates code,
+.ontology-comparison code,
+.ontology-checks small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ontology-settings button[aria-pressed="true"] {
+  color: var(--brand-deep);
+  background: var(--brand-soft);
+  border-color: var(--brand-strong);
+}
+.ontology-current h3,
+.ontology-comparison h3 {
+  color: var(--heading);
+  font-size: 15px;
+}
+.ontology-ok {
+  color: var(--done);
+}
+.ontology-warning {
+  color: var(--attention);
+}
+.ontology-checks summary {
+  cursor: pointer;
+  color: var(--heading);
+  font-weight: 650;
+}
+.ontology-checks summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+}
+.ontology-checks ul {
+  margin: 12px 0;
+}
+.ontology-checks li code {
+  margin-left: 10px;
+}
+.ontology-checks pre {
+  margin: 12px 0;
+  background: var(--bg);
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-caption);
+  border-radius: var(--radius);
+}
+.ontology-create {
+  gap: 14px;
+}
+.ontology-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.ontology-comparison section {
+  min-width: 0;
+}
+.ontology-source {
+  margin-top: 14px;
+}
+@media (max-width: 1100px) {
+  .management-project {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+}
+@media (max-width: 720px) {
+  .management-project {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .management-project > button:first-of-type {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .ontology-comparison {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ontology-settings {
+    gap: 14px;
+  }
+  .ontology-settings li {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ontology-candidates li > div {
+    flex: 1 1 166px;
+  }
+  .ontology-strip select {
+    width: 100%;
+  }
+  .ontology-strip .actions {
+    display: flex;
+    margin-left: 0;
+    width: 100%;
+  }
+  .ontology-strip select,
+  .knowledge-panel .prd-toolbar input:not([type="checkbox"]),
+  .knowledge-panel .prd-toolbar select {
+    font-size: 16px;
+  }
+  .ontology-strip .actions > button,
+  .knowledge-panel .prd-toolbar select {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
+  .knowledge-panel .prd-toolbar > button {
+    flex: 1 0 136px;
+    white-space: nowrap;
+  }
+  .ontology-settings .actions {
+    width: 100%;
+  }
+  .ontology-settings .form-actions {
+    flex-wrap: wrap;
+  }
+}

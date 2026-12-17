@@ -18,6 +18,7 @@ export type ChangeReview = {
   sourceKind: "knowledge" | "requirement";
   sourceId: string;
   sourceRevision: number;
+  ontologyDocId?: string;
   title: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;

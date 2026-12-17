@@ -1,4 +1,7 @@
 "use client";
+import OntologySettings, { syncLabel } from "./ontology-settings";
+import OntologyMapping from "./ontology-mapping";
+import type { Service } from "../core/service";
 import { draftSaved } from "./draft-boundary";
 import { createId } from "../core/browser-id";
 import { useMemo, useRef, useState, type FormEvent } from "react";
@@ -11,6 +14,8 @@ import {
   glossaryAliasLimit,
   glossaryAliasMessage,
   knowledgeStates,
+  knowledgeLabel,
+  inKnowledgeProject,
   validGlossaryAliases,
   type KnowledgeEntry,
 } from "../core/knowledge-model";
@@ -18,6 +23,9 @@ import type { Stored } from "../core/model";
 export default function KnowledgePanel({
   kind,
   rows,
+  ontology,
+  projects,
+  initialProject,
   canWrite,
   api,
   onRefresh,
@@ -25,6 +33,9 @@ export default function KnowledgePanel({
 }: {
   kind: "policy" | "glossary";
   rows: Stored<KnowledgeEntry>[];
+  projects: Awaited<ReturnType<Service["dashboard"]>>["projects"];
+  ontology: Awaited<ReturnType<Service["dashboard"]>>["ontology"];
+  initialProject: string;
   canWrite: boolean;
   api: (path: string, body?: unknown) => Promise<any>;
   onRefresh: () => Promise<void>;
@@ -41,21 +52,79 @@ export default function KnowledgePanel({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [selected, setSelected] = useState(initialProject || "");
+  const project =
+    projects.find((p) => p.data.id === selected)?.data ??
+    (projects.length === 1 ? projects[0]?.data : undefined);
+  const link = ontology.connections.find((c) => c.project === project?.id);
+  const [settings, setSettings] = useState(false);
+  const [mapping, setMapping] = useState<Stored<KnowledgeEntry>>();
+  const [search, setSearch] = useState<{
+    project: string;
+    query: string;
+    revision: string;
+    status: string;
+    results: { id: string; snippet: string }[];
+  }>();
+  const matches =
+    search &&
+    search.project === project?.id &&
+    search.query === query &&
+    link?.revision === search.revision &&
+    search.status === status
+      ? search.results
+      : null;
+  const scopeRows = useMemo(
+    () =>
+      rows.filter(
+        (row) => !project || inKnowledgeProject(row.data, project.id),
+      ),
+    [rows, project],
+  );
   const pending = useRef(false),
-    entries = rows.filter((r) => r.data.kind === kind),
+    entries = scopeRows.filter((r) => r.data.kind === kind),
     visible = entries
       .filter(
         (r) =>
-          (!status || r.data.status === status) &&
+          (!status || (r.data.status ?? "unset") === status) &&
           (!category || r.data.category === category) &&
-          (!query ||
-            `${r.data.name} ${r.data.content} ${r.data.aliases.join(" ")} ${r.data.owner}`
-              .toLowerCase()
-              .includes(query.toLowerCase())),
+          (matches
+            ? matches.some((m) => m.id === r.data.id)
+            : !query ||
+              `${r.data.name} ${r.data.content} ${r.data.aliases.join(" ")} ${r.data.owner} ${r.data.ontology?.codeName ?? ""} ${r.data.summary ?? ""}`
+                .toLowerCase()
+                .includes(query.toLowerCase())),
       )
-      .sort((a, b) => a.data.name.localeCompare(b.data.name, "ko"));
+      .sort((a, b) =>
+        matches
+          ? matches.findIndex((m) => m.id === a.data.id) -
+            matches.findIndex((m) => m.id === b.data.id)
+          : a.data.name.localeCompare(b.data.name, "ko"),
+      );
   const [impact, setImpact] = useState<Stored<KnowledgeEntry> | null>(null);
-  const graph = useMemo(() => policyGraph(rows), [rows]);
+  const graph = useMemo(() => policyGraph(scopeRows), [scopeRows]);
+  async function searchSource() {
+    if (!project || !link?.revision || !query.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    setSearch(undefined);
+    try {
+      const result = await api("ontology/search", {
+        project: project.id,
+        query: query.trim(),
+        type: kind === "policy" ? "policy" : "term",
+        topK: 20,
+        ...(status && status !== "unset" ? { status } : {}),
+      });
+      setSearch({ ...result, project: project.id, query, status });
+      setCategory("");
+    } catch (e) {
+      setError((e as Error).message);
+      await onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
   const blocked = useMemo(
     () => (editing ? policyDependents(graph, editing.data.id) : new Map()),
     [graph, editing],
@@ -123,33 +192,98 @@ export default function KnowledgePanel({
   }
   return (
     <section className="knowledge-panel">
-      <div className="section-title">
-        <div>
-          <h2>
-            {kind === "policy" ? "정책 저장소" : "용어집 · Glossary Store"}
-          </h2>
-          <p className="muted">
-            {kind === "policy"
-              ? "조직의 운영 기준과 예외 규칙을 한곳에서 관리하세요."
-              : "팀에서 사용하는 용어·약어·정의를 함께 정리하세요."}
-          </p>
-        </div>
-        <button
-          className="button"
-          disabled={!canWrite || busy}
-          onClick={() => {
-            setEditing(null);
+      <div className="ontology-strip">
+        <select
+          aria-label="지식 프로젝트"
+          value={project?.id ?? ""}
+          disabled={busy}
+          onChange={(e) => {
+            setSelected(e.target.value);
+            setCategory("");
+            setSearch(undefined);
             setError("");
+            setNotice("");
           }}
         >
-          ＋ {title} 등록
-        </button>
+          {projects.length !== 1 && <option value="">모든 프로젝트</option>}
+          {projects.map((p) => (
+            <option key={p.data.id} value={p.data.id}>
+              {p.data.name}
+            </option>
+          ))}
+        </select>
+        {project && link ? (
+          <>
+            <span
+              className={
+                link.status === "ready" ? "ontology-ok" : "ontology-warning"
+              }
+            >
+              온톨로지 · {syncLabel(link.status)}
+            </span>
+            {link.checkedAt && (
+              <small>
+                마지막 확인 {new Date(link.checkedAt).toLocaleString("ko-KR")}
+              </small>
+            )}
+          </>
+        ) : (
+          <span>
+            {project
+              ? "온톨로지 연결 전"
+              : projects.length
+                ? "프로젝트를 선택하면 온톨로지 연결 설정을 볼 수 있습니다."
+                : "프로젝트를 만들면 온톨로지를 연결할 수 있습니다."}
+          </span>
+        )}
+        <div className="actions">
+          {project && (
+            <button disabled={busy} onClick={() => setSettings(true)}>
+              온톨로지 설정
+            </button>
+          )}
+          {project && link && canWrite && ontology.enabled && (
+            <button
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  try {
+                    await api("ontology/sync", { project: project.id });
+                    setNotice("온톨로지에서 최신 문서를 확인했습니다.");
+                    setSearch(undefined);
+                  } catch (e) {
+                    await onRefresh();
+                    throw e;
+                  }
+                })
+              }
+            >
+              지금 동기화
+            </button>
+          )}
+          {ontology.localCreation && (
+            <button
+              className="button"
+              disabled={!canWrite || busy}
+              onClick={() => {
+                setEditing(null);
+                setError("");
+              }}
+            >
+              ＋ {title} 등록
+            </button>
+          )}
+        </div>
       </div>
       <div className="prd-toolbar">
         <input
           aria-label={`${title} 검색`}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          maxLength={500}
+          onChange={(e) => {
+            setSearch(undefined);
+            setQuery(e.target.value);
+          }}
           placeholder={
             kind === "policy"
               ? "정책명·내용·담당자 검색"
@@ -162,6 +296,9 @@ export default function KnowledgePanel({
           onChange={(e) => setStatus(e.target.value)}
         >
           <option value="">모든 상태</option>
+          {entries.some((r) => r.data.status === null) && (
+            <option value="unset">미지정</option>
+          )}
           {Object.entries(knowledgeStates).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
@@ -180,7 +317,24 @@ export default function KnowledgePanel({
             <option key={c}>{c}</option>
           ))}
         </select>
-        <span className="muted">{visible.length}개</span>
+        {link?.status === "ready" && (
+          <button
+            disabled={!matches && (!query.trim() || busy)}
+            onClick={() => {
+              if (!matches) return void searchSource();
+              setSearch(undefined);
+              setQuery("");
+              setStatus("");
+              setCategory("");
+            }}
+          >
+            {matches ? "전체 목록으로" : "온톨로지 검색"}
+          </button>
+        )}
+        <span className="muted">
+          {matches ? "온톨로지 검색 결과 · " : ""}
+          {visible.length}개
+        </span>
       </div>
       {notice && (
         <div className="demo-banner" role="status">
@@ -194,23 +348,55 @@ export default function KnowledgePanel({
       )}
       <div className="knowledge-list">
         {visible.map((row) => (
-          <article className="knowledge-card" key={row.data.id}>
+          <article
+            className="knowledge-card"
+            key={(row.data.ontology?.project ?? "") + ":" + row.data.id}
+          >
             <div className="section-title">
               <h3>{row.data.name}</h3>
-              <span className="tag">{knowledgeStates[row.data.status]}</span>
+              <span className="tag">{knowledgeLabel(row.data.status)}</span>
             </div>
             <p className="muted">
+              {row.data.ontology && !project
+                ? projects.find((p) => p.data.id === row.data.ontology?.project)
+                    ?.data.name + " · "
+                : ""}
               {row.data.category || "미분류"} · 담당자{" "}
               {row.data.owner || "미지정"}
               {row.data.aliases.length
                 ? ` · 별칭: ${row.data.aliases.join(", ")}`
                 : ""}
             </p>
+            {row.data.ontology?.codeName && (
+              <code>{row.data.ontology.codeName}</code>
+            )}
+            {row.data.summary && <p>{row.data.summary}</p>}
+            {matches &&
+              matches.find((m) => m.id === row.data.id)?.snippet !==
+                row.data.summary && (
+                <p>{matches.find((m) => m.id === row.data.id)?.snippet}</p>
+              )}
             <details>
               <summary>
                 {kind === "policy" ? "정책 내용 보기" : "용어 정의 보기"}
               </summary>
               <MarkdownBody body={row.data.content} repository="" />
+              {row.data.ontology && (
+                <div className="ontology-source">
+                  <small>
+                    원본 문서 <code>{row.data.ontology.docId}</code>
+                  </small>
+                  <small>
+                    버전 <code>{row.data.ontology.versionId}</code>
+                  </small>
+                  {row.data.ontology.effectiveFrom && (
+                    <small>시행일 {row.data.ontology.effectiveFrom}</small>
+                  )}
+                  {row.data.ontology.effectiveTo && (
+                    <small>종료일 {row.data.ontology.effectiveTo}</small>
+                  )}
+                </div>
+              )}
               {row.data.remarks && (
                 <p className="muted">비고: {row.data.remarks}</p>
               )}
@@ -220,7 +406,18 @@ export default function KnowledgePanel({
                 따르는 정책:{" "}
                 {row.data.dependsOn
                   .map(
-                    (id) => graph.policies.get(id)?.data.name ?? "연결된 정책",
+                    (id) =>
+                      (row.data.ontology
+                        ? scopeRows.find(
+                            (d) =>
+                              d.data.id === id &&
+                              inKnowledgeProject(
+                                d.data,
+                                row.data.ontology!.project,
+                              ),
+                          )
+                        : graph.policies.get(id)
+                      )?.data.name ?? "연결된 정책",
                   )
                   .join(", ")}
               </p>
@@ -234,16 +431,27 @@ export default function KnowledgePanel({
                 <button className="text-button" onClick={() => setImpact(row)}>
                   연결·영향 보기
                 </button>
-                <button
-                  className="text-button"
-                  onClick={() => {
-                    setEditing(row);
-                    setError("");
-                  }}
-                >
-                  {canWrite ? "편집" : "상세 보기"}
-                </button>
-                {canWrite && (
+                {!row.data.ontology && ontology.canManage && link?.revision && (
+                  <button
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() => setMapping(row)}
+                  >
+                    원본 전환
+                  </button>
+                )}
+                {!row.data.ontology && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      setEditing(row);
+                      setError("");
+                    }}
+                  >
+                    {canWrite ? "편집" : "상세 보기"}
+                  </button>
+                )}
+                {canWrite && !row.data.ontology && (
                   <button
                     className="text-button"
                     disabled={busy}
@@ -262,7 +470,7 @@ export default function KnowledgePanel({
       </div>
       {!visible.length && (
         <div className="empty empty-state">
-          {query || status || category ? (
+          {matches || query || status || category ? (
             <>
               <strong>검색 조건에 맞는 {title}이 없습니다.</strong>
               <button
@@ -275,15 +483,36 @@ export default function KnowledgePanel({
                 검색 초기화
               </button>
             </>
+          ) : link && link.status !== "ready" ? (
+            "온톨로지 연결 또는 동기화 상태를 확인하세요."
           ) : (
             `등록된 ${title}이 없습니다.`
           )}
         </div>
       )}
       <p className="muted prd-footnote">
-        현재 워크스페이스의 구성원에게 공유됩니다. 변경 이력과 최종 편집 정보는
-        자동 기록됩니다.
+        {ontology.localCreation
+          ? "현재 워크스페이스의 구성원에게 공유됩니다."
+          : "새 정책과 용어는 온톨로지에서 작성하세요. 전환이 끝난 문서는 원본에서만 수정할 수 있습니다."}
       </p>
+      {settings && project && (
+        <OntologySettings
+          project={project}
+          api={api}
+          onRefresh={onRefresh}
+          onClose={() => setSettings(false)}
+        />
+      )}
+      {mapping && link?.revision && (
+        <OntologyMapping
+          original={mapping}
+          options={scopeRows}
+          revision={link.revision}
+          api={api}
+          onRefresh={onRefresh}
+          onClose={() => setMapping(undefined)}
+        />
+      )}
       {editing !== undefined && (
         <EditorDialog
           draftKey={`knowledge:${kind}:${editing?.data.id ?? "new"}`}
@@ -380,6 +609,7 @@ export default function KnowledgePanel({
                       .filter(
                         (r) =>
                           r.data.kind === "policy" &&
+                          !r.data.ontology &&
                           r.data.id !== editing?.data.id,
                       )
                       .map((r) => ({
@@ -431,39 +661,52 @@ export default function KnowledgePanel({
           </form>
         </EditorDialog>
       )}
-      {impact && (
-        <EditorDialog
-          title={`${impact.data.name} · 연결·영향`}
-          busy={false}
-          onClose={() => setImpact(null)}
-        >
-          <KnowledgeImpactPanel
-            key={impact.data.id}
-            id={impact.data.id}
-            api={api}
-            onOpen={(kind, id) => {
-              if (kind === "policies") {
-                const row = rows.find(
-                  (r) => r.data.id === id && r.data.kind === "policy",
-                );
-                if (row) setImpact(row);
-              } else if (onOpenRelated) {
-                setImpact(null);
-                onOpenRelated(kind, id);
-              }
-            }}
-          />
-          <div className="form-actions">
-            <button
-              type="button"
-              className="button secondary"
-              onClick={() => setImpact(null)}
-            >
-              닫기
-            </button>
-          </div>
-        </EditorDialog>
-      )}
+      {impact &&
+        scopeRows.some(
+          (r) =>
+            r.data.id === impact.data.id &&
+            r.data.ontology?.project === impact.data.ontology?.project,
+        ) && (
+          <EditorDialog
+            title={`${impact.data.name} · 연결·영향`}
+            busy={false}
+            onClose={() => setImpact(null)}
+          >
+            <KnowledgeImpactPanel
+              key={impact.data.id}
+              id={impact.data.id}
+              initialProject={impact.data.ontology?.project}
+              api={api}
+              onOpen={(kind, id) => {
+                if (kind === "policies") {
+                  const row = rows.find(
+                    (r) =>
+                      r.data.id === id &&
+                      r.data.kind === "policy" &&
+                      (!impact.data.ontology ||
+                        inKnowledgeProject(
+                          r.data,
+                          impact.data.ontology.project,
+                        )),
+                  );
+                  if (row) setImpact(row);
+                } else if (onOpenRelated) {
+                  setImpact(null);
+                  onOpenRelated(kind, id);
+                }
+              }}
+            />
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setImpact(null)}
+              >
+                닫기
+              </button>
+            </div>
+          </EditorDialog>
+        )}
       {deleting && (
         <EditorDialog title={`${title} 삭제 확인`} busy={busy} onClose={close}>
           <p>

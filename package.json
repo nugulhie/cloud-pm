@@ -16,10 +16,13 @@
     "dev": "next dev -H 127.0.0.1",
     "demo": "DEMO_MODE=true DATA_DIR=./.data/demo next dev -H 127.0.0.1",
     "start": "next start -H 127.0.0.1",
+    "demo:ontology": "node --import tsx tests/helpers/ontology-demo.ts",
     "sync": "node --env-file-if-exists=.env --import tsx src/sync.ts",
+    "ontology:check": "node --env-file-if-exists=.env --import tsx src/ontology/check.ts",
     "mcp:check": "node --env-file-if-exists=.env --import tsx src/mcp/check.ts",
     "mcp": "node --env-file-if-exists=.env --import tsx src/mcp/stdio.ts",
     "test:e2e": "playwright test",
+    "test:e2e:ontology": "playwright test --config playwright.ontology.config.ts",
     "test:e2e:planning": "playwright test --config playwright.planning.config.ts",
     "worker": "node --env-file-if-exists=.env --import tsx src/worker.ts"
   },

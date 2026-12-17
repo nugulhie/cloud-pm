@@ -1,5 +1,10 @@
 "use client";
 import { useState } from "react";
+import {
+  inKnowledgeProject,
+  knowledgeLabel,
+  type KnowledgeEntry,
+} from "../core/knowledge-model";
 import { createId } from "../core/browser-id";
 import type { Stored, Task, Project } from "../core/model";
 import type {
@@ -23,6 +28,7 @@ import { taskToday } from "../core/task-date";
 const fieldNames: Record<string, string> = {
   name: "정책·용어명",
   content: "본문",
+  summary: "요약",
   status: "상태",
   dependsOn: "기준 정책",
   featureName: "기능명",
@@ -37,6 +43,8 @@ type Props = {
   project: string;
   projects: Stored<Project>[];
   tasks: Stored<Task>[];
+  knowledge: Stored<KnowledgeEntry>[];
+  sourceKey: string;
   canWrite: boolean;
   viewerId: string | null;
   admin: boolean;
@@ -65,7 +73,7 @@ export default function WorkflowPanel(props: Props) {
         ))}
       </div>
       {tab === "변경 검토" ? (
-        <Changes {...props} />
+        <Changes key={props.sourceKey} {...props} />
       ) : tab === "기획 검수" ? (
         <Reviews {...props} />
       ) : tab === "일정·릴리스" ? (
@@ -76,7 +84,7 @@ export default function WorkflowPanel(props: Props) {
     </section>
   );
 }
-function Changes({ api, project, tasks, canWrite, refresh }: Props) {
+function Changes({ api, project, tasks, knowledge, canWrite, refresh }: Props) {
   const [offset, setOffset] = useState(0);
   const query = usePlanningData<{
       nextOffset: number | null;
@@ -97,7 +105,7 @@ function Changes({ api, project, tasks, canWrite, refresh }: Props) {
     });
   return (
     <>
-      <h2>정책·PRD 변경 검토</h2>
+      <h2>정책·용어·PRD 변경 검토</h2>
       <p className="muted">
         변경 전후와 영향받는 요구사항·작업을 확인하고 담당자와 검토 결과를
         기록합니다.
@@ -114,6 +122,7 @@ function Changes({ api, project, tasks, canWrite, refresh }: Props) {
         <ChangeCard
           key={row.data.id}
           row={row}
+          knowledge={knowledge}
           tasks={tasks}
           people={people.data?.items ?? []}
           canWrite={canWrite}
@@ -148,6 +157,7 @@ function Changes({ api, project, tasks, canWrite, refresh }: Props) {
 }
 function ChangeCard({
   row,
+  knowledge,
   tasks,
   people,
   canWrite,
@@ -155,12 +165,42 @@ function ChangeCard({
   save,
 }: {
   row: Stored<ChangeReview> & { sourceCurrentRevision: number | null };
+  knowledge: Stored<KnowledgeEntry>[];
   tasks: Stored<Task>[];
   people: PlanningPerson[];
   canWrite: boolean;
   busy: boolean;
   save: (body: unknown) => Promise<boolean>;
 }) {
+  function display(key: string, value: unknown) {
+    if (key === "status" && row.data.sourceKind === "knowledge") {
+      if (
+        value === null ||
+        value === "draft" ||
+        value === "active" ||
+        value === "deprecated"
+      )
+        return knowledgeLabel(value);
+    }
+    if (
+      ["dependsOn", "policyIds", "glossaryIds"].includes(key) &&
+      Array.isArray(value)
+    ) {
+      return (
+        value
+          .map(
+            (id) =>
+              knowledge.find(
+                (k) =>
+                  k.data.id === id &&
+                  inKnowledgeProject(k.data, row.data.project),
+              )?.data.name ?? "확인할 수 없는 문서",
+          )
+          .join(", ") || "없음"
+      );
+    }
+    return valueText(value);
+  }
   const [limit, setLimit] = useState(20),
     stale = row.sourceCurrentRevision !== row.data.sourceRevision;
   return (
@@ -200,13 +240,13 @@ function ChangeCard({
                   <td>
                     <MarkdownBody
                       repository=""
-                      body={valueText(row.data.before[key])}
+                      body={display(key, row.data.before[key])}
                     />
                   </td>
                   <td>
                     <MarkdownBody
                       repository=""
-                      body={valueText(row.data.after[key])}
+                      body={display(key, row.data.after[key])}
                     />
                   </td>
                 </tr>

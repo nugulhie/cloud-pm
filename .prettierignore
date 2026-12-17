@@ -12,3 +12,4 @@ next-env.d.ts
 .next-pm/
 
 .next-*/
+.impeccable/hook.cache.json

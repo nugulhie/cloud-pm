@@ -1,0 +1,8 @@
+simulation: ontology
+routing: path
+mocks:
+  - name: ontology
+    routeKey: ontology
+    origin:
+      - ontology.example.test
+    path: postman/mocks/ontology

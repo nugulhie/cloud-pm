@@ -1,3 +1,4 @@
+import { OntologyError } from "../../../ontology/client";
 import { GitHubRateLimitError } from "../../../github/rate-limit";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,6 +24,14 @@ async function handle(request: Request, { path }: { path: string[] }) {
     const service = await serviceFor(request);
     const route = path.join("/");
     if (request.method === "GET") {
+      if (route === "ontology/topics")
+        return NextResponse.json(
+          await service.ontology(
+            "topics",
+            Object.fromEntries(new URL(request.url).searchParams),
+          ),
+          { headers: { "Cache-Control": "no-store" } },
+        );
       if (route === "projects/configuration" || route === "tasks/configuration")
         return NextResponse.json(
           await (route === "projects/configuration"
@@ -101,11 +110,15 @@ async function handle(request: Request, { path }: { path: string[] }) {
       if (route === "notifications")
         return NextResponse.json(await service.listNotifications());
       if (route === "dashboard")
-        return NextResponse.json(await service.dashboard());
+        return NextResponse.json(await service.dashboard(), {
+          headers: { "Cache-Control": "no-store" },
+        });
       if (route === "jobs")
         return NextResponse.json(await service.listSyncJobs());
       if (route === "history")
-        return NextResponse.json(await service.history());
+        return NextResponse.json(await service.history(), {
+          headers: { "Cache-Control": "no-store" },
+        });
     }
     if (request.method === "POST") {
       const text = await request.text();
@@ -114,12 +127,19 @@ async function handle(request: Request, { path }: { path: string[] }) {
         (route.startsWith("projects/import/asana") ||
         route.startsWith("tasks/import/asana")
           ? ASANA_MAX_REQUEST_BYTES
-          : route.startsWith("requirements/import")
-            ? 2200000
-            : 100000)
+          : route === "ontology/create"
+            ? 1300000
+            : route.startsWith("requirements/import")
+              ? 2200000
+              : 100000)
       )
         throw new DomainError("요청이 너무 큽니다.", 413);
       const body = text ? JSON.parse(text) : {};
+      if (route.startsWith("ontology/"))
+        return NextResponse.json(
+          await service.ontology(route.slice("ontology/".length), body),
+          { headers: { "Cache-Control": "no-store" } },
+        );
       if (route.startsWith("workflow/"))
         return NextResponse.json(
           await service.writeWorkflow(route.slice(9), body),
@@ -266,11 +286,12 @@ async function handle(request: Request, { path }: { path: string[] }) {
       },
       {
         status,
-        ...(error instanceof GitHubRateLimitError
+        ...(error instanceof GitHubRateLimitError ||
+        (error instanceof OntologyError && error.retryAt)
           ? {
               headers: {
                 "Retry-After": String(
-                  Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000)),
+                  Math.max(1, Math.ceil((error.retryAt! - Date.now()) / 1000)),
                 ),
               },
             }

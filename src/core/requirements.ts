@@ -17,7 +17,8 @@ import {
 import type { Store } from "../db/store";
 import { GitHubRateLimitError } from "../github/rate-limit";
 import { GitHubClient, GitHubError } from "../github/client";
-import type { KnowledgeEntry } from "./knowledge-model";
+import { unavailablePolicies } from "./policy-dependencies";
+import { loadKnowledge } from "../ontology/storage";
 import {
   requirementInput,
   requirementEntries,
@@ -91,17 +92,35 @@ export class Requirements {
     value.glossaryIds = [
       ...new Set(value.glossaryIds ?? old?.data.glossaryIds ?? []),
     ];
+    const documents =
+      value.policyIds.length || value.glossaryIds.length
+        ? await loadKnowledge(this.store, this.actor, [value.project])
+        : [];
+    const byId = new Map(documents.map((r) => [r.data.id, r.data]));
+    const blocked = unavailablePolicies(documents);
     for (const [kind, ids] of [
       ["policy", value.policyIds],
       ["glossary", value.glossaryIds],
     ] as const) {
       for (const documentId of ids) {
-        const document = await this.store.get<KnowledgeEntry>(
-          "knowledge",
-          documentId,
-        );
-        if (!document || document.data.kind !== kind)
-          throw new DomainError("같은 워크스페이스의 정책·용어를 선택하세요.");
+        const document = byId.get(documentId);
+        const previous =
+          kind === "policy" ? old?.data.policyIds : old?.data.glossaryIds;
+        if (!document && previous?.includes(documentId)) continue;
+        if (!document || document.kind !== kind)
+          throw new DomainError(
+            "이 프로젝트에서 볼 수 있는 정책·용어를 선택하세요.",
+          );
+        // 기존 참조는 유지하되 새로 연결하는 로컬 정책은 전환된 기준 정책도 보이는지 확인한다.
+        if (
+          kind === "policy" &&
+          !previous?.includes(documentId) &&
+          blocked.has(documentId)
+        )
+          throw new DomainError(
+            "기준 정책을 볼 수 없습니다. 이 프로젝트의 온톨로지 연결과 동기화 상태를 확인하세요.",
+            409,
+          );
       }
     }
     const number =
@@ -122,11 +141,30 @@ export class Requirements {
     const next = old
       ? number
       : Math.max(number, (counter?.data.number ?? 0) + 1);
+    const ontologyReferences = [
+      ...value.policyIds,
+      ...value.glossaryIds,
+    ].flatMap((id) => {
+      const prior = old?.data.ontologyReferences?.find((ref) => ref.id === id);
+      if (prior) return [prior];
+      const source = byId.get(id)?.ontology;
+      return source
+        ? [
+            {
+              id,
+              docId: source.docId,
+              versionId: source.versionId,
+              referencedAt: new Date().toISOString(),
+            },
+          ]
+        : [];
+    });
     const result = await this.store.save<Requirement>(
       "requirement",
       value.id,
       {
         ...value,
+        ...(ontologyReferences.length ? { ontologyReferences } : {}),
         number: next,
         editor: this.actor.name,
         featureId: old?.data.featureId ?? null,
@@ -481,15 +519,31 @@ export class Requirements {
         "이슈 담당자를 GitHub 사용자 목록에서 다시 선택하세요.",
       );
     const references = [];
+    const documents = await loadKnowledge(this.store, this.actor, [
+      row.data.project,
+    ]);
     for (const documentId of [
       ...(row.data.policyIds ?? []),
       ...(row.data.glossaryIds ?? []),
     ]) {
-      const document = await this.store.get<KnowledgeEntry>(
-        "knowledge",
-        documentId,
-      );
-      if (document)
+      const document = documents.find((r) => r.data.id === documentId);
+      if (!document)
+        throw new DomainError(
+          "참조 문서를 확인할 수 없습니다. 온톨로지 연결과 동기화 상태를 확인하세요.",
+          409,
+        );
+      if (document.data.ontology) {
+        references.push(
+          "### 관련 " +
+            (document.data.kind === "policy" ? "정책" : "용어") +
+            " · " +
+            document.data.name +
+            "\n\n온톨로지 문서 ID: " +
+            document.data.ontology.docId +
+            " · 버전: " +
+            document.data.ontology.versionId,
+        );
+      } else
         references.push(
           `### ${document.data.kind === "policy" ? "관련 정책" : "관련 용어"}: ${document.data.name}\n\n${document.data.content.slice(0, 2000)}${document.data.content.length > 2000 ? "\n\n(2000자 발췌 · 원문은 워크스페이스 문서에서 확인)" : ""}\n\n문서 ID: ${documentId}`,
         );

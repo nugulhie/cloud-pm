@@ -1,3 +1,12 @@
+import { configuredOntology } from "../ontology/client";
+import {
+  cacheState,
+  caches,
+  connection,
+  manager,
+  staff,
+} from "../ontology/storage";
+import type { Actor } from "./model";
 import type { Store } from "../db/store";
 import { DomainError, id, type Project, type Task } from "./model";
 import { z } from "zod";
@@ -15,6 +24,7 @@ export const taskConfigurationQuery = z.strictObject({ task: id });
 export async function readProjectConfiguration(
   store: Store,
   project: Project,
+  actor: Actor,
   task?: Task,
 ) {
   const indexes =
@@ -77,6 +87,44 @@ export async function readProjectConfiguration(
           .map((c) => ({ ...c, indexedAt: row.updatedAt })),
       )
     : [];
+  const member = staff(actor);
+  const link = member ? await connection(store, project.id) : undefined;
+  const serverId = link?.data.topicId;
+  const client = member ? configuredOntology() : null;
+  const [cache] = serverId ? await caches(store, [project.id]) : [];
+  const availability = cacheState(cache, client?.fingerprint);
+  const active = availability === "ready";
+  const pending = link?.data.pending;
+  const canEdit =
+    member && actor.role === "write" && actor.workspaceRole !== "viewer";
+  const canManage = member && manager(actor);
+  const checks = [...repositories].map((repository) => {
+    const source = linked.find(
+      (r) => r.data.repository.toLowerCase() === repository,
+    )?.data;
+    const yamlTopicId =
+      declarations.find((d) => d.source.repository.toLowerCase() === repository)
+        ?.definition.ontology?.topicId ?? null;
+    const problem = source?.errors.some(
+      (e) => e.path === projectConfigurationPath,
+    );
+    return {
+      repository,
+      yamlTopicId,
+      commitSha: source?.commitSha ?? null,
+      status: problem
+        ? "invalid"
+        : !source
+          ? "unindexed"
+          : !yamlTopicId
+            ? "missing"
+            : !serverId
+              ? "unlinked"
+              : serverId === yamlTopicId
+                ? "match"
+                : "mismatch",
+    };
+  });
   return {
     workspace: store.workspaceId,
     project: project.id,
@@ -100,9 +148,35 @@ export async function readProjectConfiguration(
           .map((error) => ({ repository: row.data.repository, ...error })),
       ),
     },
-    ontology: topicId
-      ? { topicId, source: "ontology", availability: "not_checked" }
-      : null,
+    connection: {
+      enabled: !!client,
+      revision: link?.revision ?? 0,
+      topicId: serverId ?? null,
+      title: active ? (link?.data.title ?? null) : null,
+      pending: !!pending,
+      conflict: !!link?.data.conflict,
+      canConfigure:
+        canEdit &&
+        (!serverId || canManage) &&
+        (!pending ||
+          canManage ||
+          pending.requestedBy.externalUserId === (actor.userId ?? actor.name)),
+      canManage,
+      canSync: canEdit,
+      availability: serverId ? availability : null,
+      checkedAt: cache?.checked_at
+        ? new Date(cache.checked_at).toISOString()
+        : null,
+      retryAt: cache?.retry_at ? new Date(cache.retry_at).toISOString() : null,
+      knowledgeRevision: active ? (cache?.snapshot?.revision ?? null) : null,
+      documentCount: active ? (cache?.snapshot?.documents.length ?? 0) : null,
+      repositories: checks,
+    },
+    ontology: serverId
+      ? { topicId: serverId, source: "server", availability }
+      : topicId
+        ? { topicId, source: "ontology", availability: "not_checked" }
+        : null,
   };
 }
 

@@ -12,7 +12,7 @@ ontology:
 
 `workspace`와 `project`에는 Cloud PM의 내부 ID, `topicId`에는 온톨로지 프로젝트 UUID를 넣는다. 이 파일은 기존 프로젝트에 연결된 저장소 안에서만 적용된다. 파일을 추가해도 프로젝트·태스크·권한을 자동 생성하거나 저장소를 추가하지 않는다. 정책·용어의 본문을 YAML에 복제하지 않는다.
 
-2026-12-14 결정에 따라 온톨로지에 연결하는 프로젝트는 Cloud PM 서버에 온톨로지 프로젝트 UUID를 저장하고, 프로젝트 YAML의 `ontology.topicId`에도 같은 값을 명시한다. 개발자가 YAML 변경을 머지하며 태스크는 프로젝트 연결을 상속한다. 현재는 기본 브랜치 YAML 색인까지 구현했으며 서버에 프로젝트 연결을 저장하고 두 값을 대조하는 기능은 후속 개발 대상이다.
+먼저 [온톨로지 설정](ontology.md)에서 프로젝트를 연결한다. 서버에 저장한 UUID와 동일한 `ontology.topicId`를 각 연결 저장소의 YAML에 명시한다. 개발자가 파일을 머지하면 Cloud PM이 저장소별 일치 여부를 표시한다. YAML을 변경하거나 삭제해도 서버 연결은 자동으로 바뀌지 않는다.
 
 ## 선택적인 태스크 완료 조건
 
@@ -40,11 +40,11 @@ GitHub 동기화 또는 기본 브랜치 push 웹훅이 동일 커밋의 프로�
 - `GET /api/tasks/configuration?task=<ID>`: 프로젝트에서 상속한 연결과 해당 태스크 완료 조건.
 - MCP: `get_project_configuration`, `get_task_configuration`. 읽기 권한으로 사용하며 웹과 같은 서비스를 호출한다.
 
-응답은 `workspace`, `project`, 선택적 `task`, `configuration`(status, sources, errors), `ontology`를 반환한다. 태스크 조회에는 `inheritedFrom`과 `completion`이 추가된다. `configuration.status`는 `unconfigured`, `configured`, `conflict`, `invalid`다. 온톨로지 연결이 서로 다르면 `conflict`, 연결 저장소의 프로젝트 파일 검증 오류는 `invalid`이며 `ontology`를 반환하지 않는다. 출처에는 저장소·경로·브랜치·커밋 SHA·마지막 색인 시각·선언된 topicId를 포함하며, 오류에는 저장소·경로·메시지를 제공한다. `completion`은 유일하고 현재 프로젝트 저장소 범위 안인 조건만 반환한다.
+응답의 `configuration.status`는 파일 상태를 나타낸다. 선언이 없으면 `unconfigured`, 정상이면 `configured`, UUID가 여러 개면 `conflict`, 파일 검증 오류가 있으면 `invalid`다. `sources`에 저장소·경로·브랜치·커밋 SHA·색인 시각·UUID를 제공한다. 태스크에는 `inheritedFrom`과 `completion`이 추가된다. `completion`은 유일하고 현재 프로젝트 저장소 범위 안인 조건만 반환한다.
 
 모든 응답은 `Cache-Control: no-store`이며 미인증 401, 잘못된 입력 400, 없는 항목·접근 불가 404다. 다른 워크스페이스의 설정은 제외한다. 읽기 요청은 외부 API나 업무 데이터를 수정하지 않는다.
 
-이 단계는 **연결 설정·상속·완료 조건 통합**을 구현한다. `ontology.availability=not_checked`는 문서 API를 아직 조회하지 않았다는 뜻이다. 정책·용어 실제 수집·검색과 기존 데이터 이관은 온톨로지 서비스 API 계약·접속 설정을 연결하는 다음 단계이며, 현재 로컬 정책을 원격 정본으로 표시하지 않는다.
+`connection`에 서버 UUID·수정 번호·동기화 상태·권한과 저장소별 대조 결과가 있다. `repositories[].status`는 `match`, `mismatch`, `unindexed`, `missing`, `invalid`, `unlinked` 중 하나다. `ontology.source=server`가 우선하며 파일 충돌 시에도 이 연결을 유지한다. 서버 연결 없이 유효한 YAML만 있으면 `ontology.availability=not_checked`이고 원격 자료를 가져오지 않는다. [동기화와 장애 대응](ontology.md)을 참고한다.
 
 ## 검증
 
@@ -54,4 +54,4 @@ GitHub 동기화 또는 기본 브랜치 push 웹훅이 동일 커밋의 프로�
 postman simulation run postman/simulations/github-project-configuration.sim.yaml --proxy --no-history --lift 'node --use-env-proxy --import tsx tests/project-configuration-simulation.ts'
 ```
 
-2026-12-11 로컬 작업 트리에서 전체 테스트 247개·타입 검사·프로덕션 빌드가 통과했다. HTTP 모의 요청 24개, 실제 외부 전달 0개를 확인했다. MCP는 SDK 클라이언트의 연결·도구 호출·오류 응답으로 검증했으며 Claude 계정의 실제 연결 확인은 포함하지 않는다. 변경 파일 포맷 검사는 통과했고 전체 lint에는 도구 캐시 `.impeccable/hook.cache.json`의 포맷 1건이 남아 있다.
+온톨로지 연결·생성·복구와 동기화는 [온톨로지 검증 절차](ontology.md#로컬-검증)를 따른다. MCP는 SDK 클라이언트의 연결·도구 호출·오류 응답으로 검증한다. 실제 Claude 계정과의 연결은 별도 환경에서 확인한다.

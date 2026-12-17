@@ -1,3 +1,5 @@
+import { knowledgeHistoryAccess } from "../ontology/storage";
+import type { KnowledgeEntry } from "./knowledge-model";
 import { Store } from "../db/store";
 import type { Actor, Project, Task, GitHubItem, Stored } from "./model";
 export interface ChangeEvent {
@@ -168,6 +170,7 @@ export async function changeHistory(
     projects: Stored<Project>[];
     tasks: Stored<Task>[];
     items: Stored<GitHubItem>[];
+    knowledge?: Stored<KnowledgeEntry>[];
   },
 ) {
   const projects = new Set(visible.projects.map((p) => p.data.id)),
@@ -189,9 +192,21 @@ export async function changeHistory(
       )
     ).map((u) => [u.login, u.display_name]),
   );
+  const canRead = await knowledgeHistoryAccess(store, visible.knowledge ?? []);
   const result: ChangeEvent[] = [];
   for (const row of rows) {
     const v = row.value ?? {};
+    if (row.kind === "knowledge" && !canRead(row.entity_id)) continue;
+    if (
+      row.kind === "change-review" &&
+      v.sourceKind === "knowledge" &&
+      !canRead(
+        String(v.sourceId),
+        String(v.project),
+        typeof v.ontologyDocId === "string" ? v.ontologyDocId : undefined,
+      )
+    )
+      continue;
     if (actor.repositories) {
       const allowed =
         row.kind === "project"

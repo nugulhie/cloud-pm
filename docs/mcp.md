@@ -160,7 +160,7 @@ PRD의 여러 태스크 생성은 `convert_requirements_to_tasks`의 `tasks` 배
 
 `list_github_activities`는 `project`, `kind`(`pr`/`issue`), `repository`, `query`, `author`, `assignee`, `reviewer`(개인/팀), `label`, `state`를 지원한다. 종료/머지 항목은 기본으로 숨기며 `hideClosed:false` 또는 명시적 `state`로 조회한다. 목록은 GitHub 변경 시각 최신순이며 기본 `bodyPreview` 300자, `includeBody:true`일 때 본문을 반환한다. 파일 diff는 개별 상세 도구로 읽는다. 프로젝트 저장소 비교는 대소문자를 구분하지 않는다.
 
-`list_tasks`에는 기존 필터 외에 `status`, `priority`, `query`, `dueBefore`를 추가했다. `dueBefore`는 지정 날짜 미만의 기한이 있는 작업만 조회한다. `list_knowledge`는 `kind`, `query`, `status`로 검색한다. `sync_github`의 `project`를 지정하면 해당 프로젝트의 연결 저장소만 수집한다.
+`list_tasks`에는 기존 필터 외에 `status`, `priority`, `query`, `dueBefore`를 추가했다. `dueBefore`는 지정 날짜 미만의 기한이 있는 작업만 조회한다. `list_knowledge`는 `project`, `kind`, `query`, `status`로 검색한다. 공유 문서는 `get_knowledge`에 `id`와 `project`를 함께 전달해 해당 프로젝트 범위에서 확인한다. `sync_github`의 `project`를 지정하면 해당 프로젝트의 연결 저장소만 수집한다.
 
 필드별 수정은 `{id,revision,patch}`를 받는다. 생략 필드는 유지하고 `dueDate:null`로 기한을 해제한다. 생성 기본값을 적용해 기존 값을 초기화하지 않는다. 빈 patch·알 수 없는 필드·식별자 변경은 거부한다. `project`는 이름·목표·일정·저장소, `task`는 제목·유형·상위/선행 작업·설명·담당자·상태·우선순위·기한·차단 사유·YAML 초안을 수정한다. PRD의 프로젝트와 문서 종류는 이 도구로 변경하지 않는다.
 
@@ -196,13 +196,19 @@ GitHub 저장소가 없는 프로젝트도 만들며 저장소는 나중에 연�
 
 Asana 동명 사용자 지정 CSV 열은 각각 보존하며 기본 담당자와 별도 담당자를 구분한다. 기본적으로 모호한 상위는 오류다. 사용자가 승인한 경우 `unresolvedParents:"keep_unlinked"`로 다시 미리 확인하고 같은 정책으로 가져온다. 신규 작업의 모호한 상위는 미연결이며 기존 상위·빈 CSV 제목·변환 불가능한 우선순위는 기존 값을 유지한다. 원본 값과 행별 경고를 반환하며 순환이나 삭제된 작업의 재생성을 허용하지 않는다.
 
+## 온톨로지 프로젝트 연결
+
+직원 계정의 읽기 토큰으로 `get_project_configuration`, `get_task_configuration`, `list_knowledge`, `get_knowledge`, `search_ontology`를 사용할 수 있다. `search_ontology`에는 `{"project":"customer-platform","type":"term","query":"예약금"}`을 전달한다. 서버가 토픽과 조회 버전을 결정한다.
+
+쓰기 토큰으로 기존 후보를 `list_ontology_topics`에서 찾고, `link_ontology_topic` 또는 `create_ontology_topic` 후 `sync_ontology`를 실행한다. 생성 응답이 끊겼다면 `recover_ontology_topic`으로 확인한다. 연결 교체·해제(`unlink_ontology_topic`)와 기존 문서 전환(`map_ontology_document`)은 소유자·관리자만 가능하다. [설정 및 입력 필드](ontology.md)를 따른다.
+
 ## 정책·용어의 변경 검토 대상
 
 `get_knowledge_impact`는 읽기 토큰으로 사용할 수 있다. 예: `{"id":"policy-security","kind":"issues","project":"customer-platform","limit":40,"offset":0}`. `list_knowledge`에서 문서 ID를 찾은 뒤 PRD·태스크·이슈·PR 중 하나를 선택해 조회한다. 응답의 `summary`와 `references`로 영향을 검토하고, `page.nextOffset`이 있으면 다음 페이지를 요청한다.
 
 PRD의 정책·용어 참조와 하위 태스크·승인된 GitHub 연결을 따른다. 같은 이슈는 중복 집계하지 않는다. 원본이 캐시에 없는 발행 이슈는 `unknown` 상태이며, 정책 편집이 관련 원문을 자동 변경하거나 검토 완료를 뜻하지는 않는다. [API 계약과 권한 규칙](knowledge-impact.md)을 함께 확인한다.
 
-정책 의존관계는 `save_knowledge`의 `dependsOn` 또는 `update_knowledge_fields`의 `patch.dependsOn`으로 등록한다. 예: 환불 정책이 결제 정책을 따르면 환불 정책의 `dependsOn`에 결제 정책 ID를 넣는다. 생략은 유지, `[]`는 해제다. 순환·자기 참조·다른 워크스페이스·용어 연결은 거절한다. `get_knowledge_impact`의 기본 `scope=all`은 의존 정책의 PRD·작업도 집계한다. `scope=direct`는 직접 참조만, `kind=policies`는 의존 정책을 페이지로 조회한다. `policyPath`와 `policyDistance`로 간접 연결 근거를 확인한다.
+온톨로지 문서와 그 의존관계는 읽기 전용이다. 전환 전 로컬 정책의 의존관계는 `save_knowledge`의 `dependsOn` 또는 `update_knowledge_fields`의 `patch.dependsOn`으로 등록한다. 예: 환불 정책이 결제 정책을 따르면 환불 정책의 `dependsOn`에 결제 정책 ID를 넣는다. 생략은 유지, `[]`는 해제다. 순환·자기 참조·다른 워크스페이스·용어 연결은 거절한다. `get_knowledge_impact`의 기본 `scope=all`은 의존 정책의 PRD·작업도 집계한다. `scope=direct`는 직접 참조만, `kind=policies`는 의존 정책을 페이지로 조회한다. `policyPath`와 `policyDistance`로 간접 연결 근거를 확인한다.
 
 ## 검토·일정·휴지통 도구
 

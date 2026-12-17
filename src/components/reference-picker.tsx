@@ -6,7 +6,9 @@ export type ReferenceOption = {
   id: string;
   name: string;
   category?: string;
-  status?: string;
+  status?: string | null;
+  aliases?: string[];
+  ontology?: { codeName?: string };
   disabledReason?: string;
 };
 export default function ReferencePicker({
@@ -32,13 +34,17 @@ export default function ReferencePicker({
   useDraftRestore(`references:${name}`, (values) =>
     setSelected(
       (values[name] ?? [])
-        .filter((id) => options.some((o) => o.id === id && !o.disabledReason))
+        .filter(
+          (id) =>
+            initial.includes(id) ||
+            options.some((o) => o.id === id && !o.disabledReason),
+        )
         .slice(0, max),
     ),
   );
   const byId = new Map(options.map((option) => [option.id, option]));
   const matches = options.filter((option) =>
-    `${option.name} ${option.category ?? ""}`
+    `${option.name} ${option.category ?? ""} ${option.aliases?.join(" ") ?? ""} ${option.ontology?.codeName ?? ""}`
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
@@ -64,7 +70,7 @@ export default function ReferencePicker({
               setSelected((current) => current.filter((v) => v !== id))
             }
           >
-            {byId.get(id)?.name ?? "연결된 문서"}{" "}
+            {byId.get(id)?.name ?? "확인할 수 없는 문서"}{" "}
             <span aria-hidden="true">×</span>
           </button>
         ))}
@@ -97,7 +103,11 @@ export default function ReferencePicker({
           <input
             type="search"
             aria-label={`${label} 검색`}
-            placeholder="이름·분류 검색"
+            placeholder={
+              name === "glossaryIds"
+                ? "용어명·별칭·코드 검색"
+                : "이름·분류 검색"
+            }
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -135,6 +145,8 @@ export default function ReferencePicker({
                   <span>
                     <strong>{option.name}</strong>
                     {option.category && <small>{option.category}</small>}
+                    {option.status === null && <small>미지정</small>}
+                    {option.status === "draft" && <small>초안</small>}
                     {option.status === "deprecated" && <small>사용 중단</small>}
                     {option.disabledReason && (
                       <small>{option.disabledReason}</small>

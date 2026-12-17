@@ -525,6 +525,9 @@ export default function Dashboard() {
     window.addEventListener("popstate", apply);
     return () => window.removeEventListener("popstate", apply);
   }, []);
+  const sourceKey = JSON.stringify(
+    data?.ontology?.connections.map((c) => [c.project, c.status, c.revision]),
+  );
   // Two screens load their own data. Hanging that off the menu click left a
   // bookmark or a back step showing an empty screen, so it follows the screen
   // itself, however the reader got there.
@@ -533,6 +536,7 @@ export default function Dashboard() {
     const generation = accountGeneration.current;
     const path = tab === tabs[3] ? "history" : tab === tabs[4] ? "jobs" : "";
     if (!path) return;
+    if (path === "history") setHistory([]);
     let active = true;
     void api(path)
       .then((result) => {
@@ -547,7 +551,7 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, [tab, ready, !data]);
+  }, [tab, ready, !data, sourceKey]);
   useEffect(() => {
     if (!ready || modal || selected || profileOpen || boardDragging || deleting)
       return;
@@ -1805,6 +1809,9 @@ export default function Dashboard() {
                 {["정책 저장소", "용어집"].includes(tab ?? "") && (
                   <KnowledgePanel
                     key={`${data.viewer.workspaceId}-${tab}`}
+                    projects={data.projects}
+                    initialProject={project}
+                    ontology={data.ontology}
                     kind={tab === "정책 저장소" ? "policy" : "glossary"}
                     rows={data.knowledge}
                     canWrite={canWrite}
@@ -2643,6 +2650,8 @@ export default function Dashboard() {
                 )}
                 {tab === tabs[13] && (
                   <WorkflowPanel
+                    knowledge={data.knowledge}
+                    sourceKey={sourceKey}
                     summaryPeriod={summaryPeriod}
                     onSummaryPeriodChange={setSummaryPeriod}
                     view={workflowView}

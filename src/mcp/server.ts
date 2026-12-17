@@ -1,3 +1,4 @@
+import { registerOntologyTools } from "./ontology-tools";
 import { isDependencyBlocked } from "../core/dependencies";
 import { registerWorkTools } from "./work-tools";
 import { registerPlanningTools } from "./planning-tools";
@@ -13,7 +14,13 @@ import { commentInput } from "../core/collaboration";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { Service } from "../core/service";
-import { projectSchema, featureSchema, taskSchema } from "../core/model";
+import {
+  id,
+  DomainError,
+  projectSchema,
+  featureSchema,
+  taskSchema,
+} from "../core/model";
 import {
   requirementInput,
   conversionInput,
@@ -28,6 +35,7 @@ function result(value: unknown) {
 export function createMcpServer(service: Service) {
   const server = new McpServer({ name: "cloud-pm-agent", version: "0.1.0" });
   registerWorkTools(server, service);
+  registerOntologyTools(server, service);
   registerPlanningTools(server, service);
   registerWorkflowTools(server, service);
   const read = {
@@ -58,26 +66,35 @@ export function createMcpServer(service: Service) {
   server.registerTool(
     "list_knowledge",
     {
-      description: "현재 워크스페이스의 정책·용어집 조회",
+      description:
+        "현재 워크스페이스의 정책·용어집 조회. project로 프로젝트별 온톨로지 문서와 공용 로컬 문서를 조회한다. 원격 문서는 읽기 전용이다.",
       inputSchema: {
+        project: id.optional(),
         kind: z.enum(["policy", "glossary"]).optional(),
         query: z.string().max(300).optional(),
         status: knowledgeStatus.optional(),
       },
       annotations: read,
     },
-    async ({ kind, query, status }) =>
-      result(
-        (await service.dashboard()).knowledge.filter(
+    async ({ kind, query, status, project }) => {
+      const data = await service.dashboard();
+      if (project && !data.projects.some((p) => p.data.id === project))
+        throw new DomainError("프로젝트가 없거나 접근할 수 없습니다.", 404);
+      return result(
+        data.knowledge.filter(
           (r) =>
+            (!project ||
+              !r.data.ontology ||
+              r.data.ontology.project === project) &&
             (!kind || r.data.kind === kind) &&
             (!status || r.data.status === status) &&
             (!query ||
-              `${r.data.name} ${r.data.content} ${r.data.aliases.join(" ")}`
+              `${r.data.name} ${r.data.content} ${r.data.aliases.join(" ")} ${r.data.ontology?.codeName ?? ""} ${r.data.summary ?? ""}`
                 .toLowerCase()
                 .includes(query.toLowerCase())),
         ),
-      ),
+      );
+    },
   );
   if (service.actor.role === "write") {
     server.registerTool(
@@ -102,7 +119,7 @@ export function createMcpServer(service: Service) {
     server.registerTool(
       "save_knowledge",
       {
-        description: `정책·용어집 작성·수정. ${glossaryAliasMessage} 정책의 dependsOn에 기준이 되는 정책 ID를 지정한다(최대 50개). aliases와 dependsOn은 생략하면 기존 값 유지, []로 해제. 순환·자기 참조는 거절. 편집자·일시는 자동 기록. 수정 시 revision 필요.`,
+        description: `기존 로컬 정책·용어집 작성·수정. 온톨로지 원본은 읽기 전용. ${glossaryAliasMessage} 정책의 dependsOn에 기준이 되는 정책 ID를 지정한다(최대 50개). aliases와 dependsOn은 생략하면 기존 값 유지, []로 해제. 순환·자기 참조는 거절. 편집자·일시는 자동 기록. 수정 시 revision 필요.`,
         inputSchema: {
           data: knowledgeWriteInput,
           revision: z.number().int().positive().optional(),

@@ -1,0 +1,11 @@
+version: 1
+name: ontology
+slug: ontology
+origin: ontology.example.test
+interceptRequests: true
+protocol: http
+port: 4931
+scenarios:
+  - name: default
+    path: ./default.cjs
+    default: true

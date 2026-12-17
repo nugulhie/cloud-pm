@@ -45,7 +45,7 @@ export function registerWorkTools(server: McpServer, service: Service) {
     "get_project_configuration",
     {
       description:
-        "프로젝트 공통 YAML·온톨로지 연결과 커밋 출처·충돌 상태 조회. 원격 정책·용어를 조회하거나 현재 유효성을 보증하지 않는다.",
+        "프로젝트 서버 연결 UUID, 연결 revision, 동기화 상태, 저장소별 YAML 대조와 커밋 출처를 조회한다.",
       inputSchema: projectConfigurationQuery.shape,
       annotations: read,
     },
@@ -98,9 +98,27 @@ export function registerWorkTools(server: McpServer, service: Service) {
   ] as const) {
     server.registerTool(
       tool,
-      { description, inputSchema: { id }, annotations: read },
-      async ({ id }) => {
+      {
+        description,
+        inputSchema:
+          key === "knowledge" ? { id, project: id.optional() } : { id },
+        annotations: read,
+      },
+      async (input: { id: string; project?: string }) => {
+        const { id } = input;
         const data = await service.dashboard();
+        if (key === "knowledge" && "project" in input && input.project) {
+          if (!data.projects.some((p) => p.data.id === input.project))
+            return missing();
+          return result(
+            data.knowledge.find(
+              (row) =>
+                row.data.id === id &&
+                (!row.data.ontology ||
+                  row.data.ontology.project === input.project),
+            ) ?? missing(),
+          );
+        }
         return result(data[key].find((row) => row.data.id === id) ?? missing());
       },
     );

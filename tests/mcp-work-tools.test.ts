@@ -94,11 +94,17 @@ test("MCP 용어 별칭 20개 한도와 상태 검색, 기존 별칭 및 PRD 참
       featureName: "예약",
       glossaryIds: [term.id],
     });
-    const deprecated = await call("save_knowledge", {
-      data: { ...term, status: "deprecated" },
+    const aliasOnly = await call("save_knowledge", {
+      data: { ...term, aliases: [...twenty].reverse() },
       revision: active.revision,
     });
-    assert.deepEqual(deprecated.data.aliases, twenty);
+    assert.equal(aliasOnly.data.status, "active");
+    assert.equal((await store.list("change-review")).length, 0);
+    const deprecated = await call("save_knowledge", {
+      data: { ...term, status: "deprecated" },
+      revision: aliasOnly.revision,
+    });
+    assert.deepEqual(deprecated.data.aliases, [...twenty].reverse());
     assert.deepEqual(await call("list_knowledge", { status: "active" }), []);
     assert.equal(
       (await call("list_knowledge", { status: "deprecated" }))[0].data.id,

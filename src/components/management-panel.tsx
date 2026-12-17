@@ -4,6 +4,7 @@ import { createId } from "../core/browser-id";
 import DeleteConfirmation from "./delete-confirmation";
 import BulkCreate from "./bulk-create";
 import EditorDialog from "./editor-dialog";
+import OntologySettings from "./ontology-settings";
 import ProjectPrefixField from "./project-prefix-field";
 import GitHubAssigneeSelect from "./github-assignee-select";
 import { deletionImpact } from "./deletion-impact";
@@ -29,6 +30,10 @@ export default function ManagementPanel({
   api: (path: string, body?: unknown) => Promise<unknown>;
   refresh: () => Promise<void>;
 }) {
+  const [ontologyId, setOntologyId] = useState("");
+  const ontologyProject = data.projects.find(
+    (p) => p.data.id === ontologyId,
+  )?.data;
   const [deleting, setDeleting] = useState<{
     kind: "project" | "feature" | "task";
     entries: { id: string; revision: number }[];
@@ -365,7 +370,14 @@ export default function ManagementPanel({
         </form>
       </details>
       {rows.map((r) => (
-        <div className="management-row" key={r.data.id}>
+        <div
+          className={
+            kind === "project"
+              ? "management-row management-project"
+              : "management-row"
+          }
+          key={r.data.id}
+        >
           <label>
             <input
               type="checkbox"
@@ -381,6 +393,15 @@ export default function ManagementPanel({
             {"name" in r.data ? r.data.name : r.data.title}
           </label>
           <code>{r.data.id}</code>
+          {kind === "project" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setOntologyId(r.data.id)}
+            >
+              온톨로지 설정
+            </button>
+          )}
           <button
             disabled={busy}
             onClick={() => {
@@ -423,6 +444,14 @@ export default function ManagementPanel({
             ? "검색 조건에 맞는 항목이 없습니다."
             : "이 범위에 등록된 항목이 없습니다. 추가 버튼으로 시작하세요."}
         </div>
+      )}
+      {ontologyProject && (
+        <OntologySettings
+          project={ontologyProject}
+          api={api}
+          onRefresh={refresh}
+          onClose={() => setOntologyId("")}
+        />
       )}
       {editing !== null && (
         <EditorDialog

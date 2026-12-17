@@ -10,6 +10,15 @@ import {
 } from "./requirements";
 import { Collaboration, type TaskComment } from "./collaboration";
 import { Workspaces } from "../workspaces/service";
+import { Ontology } from "../ontology/service";
+import {
+  assertLocalDocument,
+  loadKnowledge,
+  mappingKind,
+  knowledgeView,
+  linkedProjects,
+  canSeeProject,
+} from "../ontology/storage";
 import { Planning } from "./planning";
 import { captureDocumentChange } from "./change-reviews";
 import { Trash } from "./trash";
@@ -86,12 +95,32 @@ type TaskWriteContext = {
   authorizedProjects: Set<string>;
 };
 export class Service {
+  async ontology(operation: string, input: unknown) {
+    const service = new Ontology(this.store, this.actor);
+    switch (operation) {
+      case "topics":
+        return service.topics(input);
+      case "search":
+        return service.search(input);
+      case "map":
+        return service.map(input);
+      case "sync":
+        return service.sync(input);
+      case "link":
+      case "create":
+      case "recover":
+      case "unlink":
+        return service.configure(operation, input);
+      default:
+        throw new DomainError("지원하지 않는 온톨로지 요청입니다.", 404);
+    }
+  }
   async getProjectConfiguration(input: unknown) {
     const { project: projectId } = projectConfigurationQuery.parse(input);
     const project = await configurationProject(this.store, projectId);
     if (!this.canProject(project.data))
       throw new DomainError("항목이 없거나 접근할 수 없습니다.", 404);
-    return readProjectConfiguration(this.store, project.data);
+    return readProjectConfiguration(this.store, project.data, this.actor);
   }
   async getTaskConfiguration(input: unknown) {
     const { task: taskId } = taskConfigurationQuery.parse(input);
@@ -100,7 +129,12 @@ export class Service {
     const project = await configurationProject(this.store, task.data.project);
     if (!this.canProject(project.data))
       throw new DomainError("항목이 없거나 접근할 수 없습니다.", 404);
-    return readProjectConfiguration(this.store, project.data, task.data);
+    return readProjectConfiguration(
+      this.store,
+      project.data,
+      this.actor,
+      task.data,
+    );
   }
   async operations() {
     return operationStatus(this.store, this.actor);
@@ -129,7 +163,7 @@ export class Service {
       requirements: (await this.store.list<Requirement>("requirement")).filter(
         (r) => ids.has(r.data.project),
       ),
-      knowledge: await this.store.list<KnowledgeEntry>("knowledge"),
+      knowledge: await loadKnowledge(this.store, this.actor, [...ids]),
     };
   }
   async readWorkflow(operation: string, input: unknown = {}) {
@@ -282,13 +316,33 @@ export class Service {
         "SELECT id FROM records WHERE workspace_id=$1 AND kind='knowledge' ORDER BY id FOR UPDATE",
         [service.store.workspaceId],
       );
+      await assertLocalDocument(service.store, value.id);
       const documents = await service.store.list<KnowledgeEntry>("knowledge");
       const old = await service.store.get<KnowledgeEntry>(
         "knowledge",
         value.id,
       );
+      if (
+        !old &&
+        ((await linkedProjects(service.store)).length ||
+          (await service.store.list(mappingKind)).length)
+      )
+        throw new DomainError(
+          "새 정책과 용어는 온톨로지에서 작성한 뒤 동기화하세요.",
+          409,
+        );
       if (old && old.data.kind !== value.kind)
         throw new DomainError("문서 종류는 변경할 수 없습니다.");
+      for (const dependency of value.dependsOn ?? []) {
+        if (
+          !old?.data.dependsOn?.includes(dependency) &&
+          (await service.store.get(mappingKind, dependency))
+        )
+          throw new DomainError(
+            "온톨로지 정책의 의존관계는 원본에서 설정하세요.",
+            409,
+          );
+      }
       const aliases = value.aliases ?? old?.data.aliases ?? [];
       if (
         value.kind === "glossary" &&
@@ -313,6 +367,7 @@ export class Service {
         value.id,
         {
           ...value,
+          status: value.status ?? old?.data.status ?? "draft",
           dependsOn: validatePolicyDependencies(
             value,
             value.dependsOn ?? old?.data.dependsOn ?? [],
@@ -336,12 +391,15 @@ export class Service {
   }
   async getKnowledgeImpact(input: unknown) {
     const query = knowledgeImpactQuery.parse(input);
-    const document = await this.store.get<KnowledgeEntry>(
-      "knowledge",
-      query.id,
+    const data = await this.dashboard();
+    const document = data.knowledge.find(
+      (r) =>
+        r.data.id === query.id &&
+        (!r.data.ontology ||
+          !query.project ||
+          r.data.ontology.project === query.project),
     );
     if (!document) throw new DomainError("문서가 없습니다.", 404);
-    const data = await this.dashboard();
     if (
       query.project &&
       !data.projects.some((r) => r.data.id === query.project)
@@ -371,6 +429,7 @@ export class Service {
         "SELECT id FROM records WHERE workspace_id=$1 AND kind='knowledge' ORDER BY id FOR UPDATE",
         [service.store.workspaceId],
       );
+      await assertLocalDocument(service.store, entry.id);
       if (!(await service.store.get("knowledge", entry.id)))
         throw new DomainError("문서가 없습니다.", 404);
       if (
@@ -673,6 +732,12 @@ export class Service {
       );
       syncs = syncs.filter((s) => s.data.userId === this.actor.userId);
     }
+    const view = await knowledgeView(
+      this.store,
+      this.actor,
+      projects.map((r) => r.data.id),
+      knowledge,
+    );
     const now = taskToday();
     const taskValues = tasks.map((row) => row.data);
     const attention = tasks.flatMap((t) => {
@@ -718,7 +783,8 @@ export class Service {
       features,
       requirements,
       requirementIssues,
-      knowledge,
+      knowledge: view.rows,
+      ontology: view.ontology,
       tasks,
       items,
       syncs: syncs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
@@ -732,12 +798,7 @@ export class Service {
     };
   }
   private canProject(project: Project) {
-    return (
-      !this.actor.repositories ||
-      project.repositories.every((r) =>
-        this.actor.repositories!.includes(r.toLowerCase()),
-      )
-    );
+    return canSeeProject(this.actor, project);
   }
   private async assertProject(projectId: string) {
     const project = await this.store.get<Project>("project", projectId);
@@ -1181,6 +1242,8 @@ export class Service {
         "다른 요청이 변경했습니다. 다시 조회한 뒤 수정하세요.",
         409,
       );
+    if (value.kind === "knowledge")
+      await assertLocalDocument(this.store, value.id);
     const schema =
       value.kind === "project"
         ? projectSchema
@@ -1368,6 +1431,11 @@ export class Service {
               revision: child.revision,
             });
       }
+    if (kind === "project")
+      await this.store.query(
+        "UPDATE ontology_cache SET status='pending' WHERE workspace_id=$1 AND project_id=ANY($2::text[])",
+        [this.store.workspaceId, ids],
+      );
     await this.store.removeMany(targets, this.actor.name);
     return { removed: entries.length };
   }

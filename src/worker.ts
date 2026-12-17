@@ -1,3 +1,4 @@
+import { ontologyTick } from "./ontology/sync";
 import { getStore } from "./db/store";
 import { GitHubChanges } from "./github/changes";
 import { serverGitHubClient } from "./github/server-client";
@@ -24,7 +25,9 @@ if (!process.env.DATABASE_URL) {
   const changes = new GitHubChanges(store, serverGitHubClient(undefined, true));
   const once = process.argv.includes("--once");
   let stopping = false;
+  let knowledgeSync: Promise<void> | undefined;
   let lastMaintenance = 0;
+  let lastKnowledgeCheck = 0;
   let lastReconciliation = 0;
   const stop = () => {
     stopping = true;
@@ -34,6 +37,15 @@ if (!process.env.DATABASE_URL) {
   try {
     await changes.bootstrap();
     do {
+      // 확인 시각은 수집이 끝나고 저장되므로, 60초가 지난 프로젝트를 별도로 찾는다.
+      if (!knowledgeSync && Date.now() - lastKnowledgeCheck >= 5000) {
+        lastKnowledgeCheck = Date.now();
+        knowledgeSync = ontologyTick(store)
+          .catch(() => console.error("온톨로지 정기 동기화에 실패했습니다."))
+          .finally(() => {
+            knowledgeSync = undefined;
+          });
+      }
       if (Date.now() - lastMaintenance >= 60000) {
         lastMaintenance = Date.now();
         try {
@@ -58,6 +70,7 @@ if (!process.env.DATABASE_URL) {
     console.error("작업자 실행에 실패했습니다. DB 연결을 확인하세요.");
     process.exitCode = 1;
   } finally {
+    await knowledgeSync;
     await store.close();
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);

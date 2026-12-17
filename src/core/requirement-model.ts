@@ -38,6 +38,12 @@ export const requirementInput = z.strictObject({
 export type Requirement = z.infer<typeof requirementInput> & {
   number: number;
   editor: string;
+  ontologyReferences?: {
+    id: string;
+    docId: string;
+    versionId: string;
+    referencedAt: string;
+  }[];
   featureId: string | null;
   taskId: string | null;
   taskIds?: string[];

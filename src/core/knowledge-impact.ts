@@ -6,7 +6,7 @@ import {
   type Stored,
   type Task,
 } from "./model";
-import type { KnowledgeEntry } from "./knowledge-model";
+import { inKnowledgeProject, type KnowledgeEntry } from "./knowledge-model";
 import {
   requirementLabel,
   requirementTaskIds,
@@ -78,20 +78,47 @@ export function knowledgeImpact(
   query: z.infer<typeof knowledgeImpactQuery>,
 ) {
   const projects = new Map(data.projects.map((r) => [r.data.id, r.data]));
-  const graph = policyGraph([...data.knowledge, document]);
-  const dependents = policyDependents(graph, document.data.id);
-  const included = new Set(
-    query.scope === "all" && document.data.kind === "policy"
-      ? dependents.keys()
-      : [document.data.id],
+  // 각 토픽 안에서만 경로를 만든다. 공유 문서를 통해 서로 다른 토픽의 간선을 합치지 않는다.
+  const contexts = new Map<string, ReturnType<typeof graphFor>>();
+  function graphFor(project: string) {
+    const rows = data.knowledge.filter((r) =>
+      inKnowledgeProject(r.data, project),
+    );
+    const graph = policyGraph(rows);
+    const dependents = policyDependents(graph, document.data.id);
+    const included = new Set(
+      query.scope === "all" && document.data.kind === "policy"
+        ? dependents.keys()
+        : [document.data.id],
+    );
+    return { graph, dependents, included };
+  }
+  const scopeFor = (project: string) => {
+    let context = contexts.get(project);
+    if (!context) {
+      context = graphFor(project);
+      contexts.set(project, context);
+    }
+    return context;
+  };
+  const shared = new Set(
+    data.knowledge.flatMap((r) =>
+      r.data.id === document.data.id && r.data.ontology
+        ? [r.data.ontology.project]
+        : [],
+    ),
   );
+  const scopes = shared.size ? [...shared] : [""];
+  const scopeOf = (project: string) => scopeFor(shared.size ? project : "");
+  const { graph, dependents } = scopeOf(query.project ?? scopes[0]!);
   const requirements = data.requirements.filter(
     (r) =>
       projects.has(r.data.project) &&
+      (!shared.size || shared.has(r.data.project)) &&
       (document.data.kind === "policy"
         ? r.data.policyIds
         : r.data.glossaryIds
-      )?.some((id) => included.has(id)),
+      )?.some((id) => scopeOf(r.data.project).included.has(id)),
   );
   const options = [...new Set(requirements.map((r) => r.data.project))]
     .map((id) => ({ id, name: projects.get(id)!.name }))
@@ -159,7 +186,8 @@ export function knowledgeImpact(
         ref,
       );
   }
-  function addPolicy(id: string, ref?: ImpactReference) {
+  function addPolicy(id: string, project: string, ref?: ImpactReference) {
+    const { graph, dependents } = scopeOf(project);
     if (id === document.data.id) return;
     const row = graph.policies.get(id);
     if (!row) return;
@@ -170,7 +198,7 @@ export function knowledgeImpact(
         kind: "policies",
         title: row.data.name,
         label: evidence.policyDistance === 1 ? "직접 의존" : "간접 의존",
-        status: row.data.status,
+        status: row.data.status ?? "미지정",
         assignees: row.data.owner ? [row.data.owner] : [],
         updatedAt: row.updatedAt,
         ...evidence,
@@ -179,7 +207,8 @@ export function knowledgeImpact(
     );
   }
   if (!query.project && document.data.kind === "policy")
-    for (const id of included) addPolicy(id);
+    for (const project of scopes)
+      for (const id of scopeOf(project).included) addPolicy(id, project);
   function addGitHub(row: Stored<GitHubItem>, ref: ImpactReference) {
     const item = row.data;
     add(
@@ -201,6 +230,7 @@ export function knowledgeImpact(
   for (const row of requirements) {
     const r = row.data;
     if (query.project && r.project !== query.project) continue;
+    const { graph, dependents, included } = scopeOf(r.project);
     const project = projects.get(r.project)!;
     const matches: Array<string | undefined> =
       document.data.kind === "policy"
@@ -217,7 +247,7 @@ export function knowledgeImpact(
           ? policyPath(graph, dependents, policyId, document.data.id)
           : {}),
       };
-      if (policyId) addPolicy(policyId, ref);
+      if (policyId) addPolicy(policyId, r.project, ref);
       add(
         {
           id: r.id,
@@ -330,6 +360,9 @@ export function knowledgeImpact(
       updatedAt: document.updatedAt,
     },
     summary,
+    ...(document.data.ontology
+      ? { coverage: "project_scope", globalCompleteness: "unknown" }
+      : {}),
     projects: options,
     kind: query.kind,
     project: query.project ?? null,
@@ -343,7 +376,15 @@ export function knowledgeImpact(
                 return row ? [{ id, name: row.data.name }] : [];
               },
             ),
-            dependentCount: Math.max(0, dependents.size - 1),
+            dependentCount:
+              shared.size && !query.project
+                ? Math.max(
+                    0,
+                    new Set(
+                      scopes.flatMap((p) => [...scopeFor(p).dependents.keys()]),
+                    ).size - 1,
+                  )
+                : Math.max(0, dependents.size - 1),
           }
         : null,
     page: {

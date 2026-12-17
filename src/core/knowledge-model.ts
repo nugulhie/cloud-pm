@@ -28,7 +28,7 @@ export const knowledgeFields = z.strictObject({
     .optional(),
   owner: z.string().trim().max(100).default(""),
   remarks: z.string().max(2000).default(""),
-  status: knowledgeStatus.default("draft"),
+  status: knowledgeStatus.optional(),
   dependsOn: z.array(id).max(50).optional(),
 });
 export const knowledgeWriteInput = z.discriminatedUnion("kind", [
@@ -43,11 +43,31 @@ export const knowledgeWriteInput = z.discriminatedUnion("kind", [
 ]);
 export const knowledgeInput = knowledgeWriteInput.transform((value) => ({
   ...value,
+  status: value.status ?? "draft",
   aliases: value.aliases ?? [],
 }));
-export type KnowledgeEntry = z.infer<typeof knowledgeInput> & {
+export type KnowledgeEntry = Omit<z.infer<typeof knowledgeInput>, "status"> & {
   editor: string;
+  status: z.infer<typeof knowledgeStatus> | null;
+  summary?: string;
+  ontology?: {
+    project: string;
+    docId: string;
+    versionId: string;
+    sourceStatus: string | null;
+    membership: "parent" | "about" | "both";
+    codeName?: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
+    mapped: boolean;
+  };
 };
+export function inKnowledgeProject(entry: KnowledgeEntry, project: string) {
+  return !entry.ontology || entry.ontology.project === project;
+}
+export function knowledgeLabel(status: KnowledgeEntry["status"]) {
+  return status === null ? "미지정" : knowledgeStates[status];
+}
 export const knowledgeStates = {
   draft: "초안",
   active: "사용 중",

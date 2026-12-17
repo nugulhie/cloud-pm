@@ -15,11 +15,22 @@ export async function captureDocumentChange(
   kind: "knowledge" | "requirement",
   before: Stored<any> | undefined,
   after: Stored<any> | undefined,
+  scope?: {
+    project: string;
+    before: Stored<KnowledgeEntry>[];
+    after: Stored<KnowledgeEntry>[];
+  },
 ) {
   if (!before || !after) return;
   const watched =
     kind === "knowledge"
-      ? ["name", "content", "status", "dependsOn"]
+      ? [
+          "name",
+          "content",
+          "status",
+          "dependsOn",
+          ...(scope ? ["summary"] : []),
+        ]
       : [
           "featureName",
           "description",
@@ -45,20 +56,24 @@ export async function captureDocumentChange(
     (r) => r.data.id === after.data.id && kind === "requirement",
   );
   if (kind === "knowledge") {
-    const docs = await store.list<KnowledgeEntry>("knowledge");
+    const docs =
+      scope?.after ?? (await store.list<KnowledgeEntry>("knowledge"));
     const graph = policyGraph(docs),
       previousGraph = policyGraph(
-        docs.map((r) => (r.data.id === before.data.id ? before : r)),
+        scope?.before ??
+          docs.map((r) => (r.data.id === before.data.id ? before : r)),
       );
     const ids = new Set([
       after.data.id,
       ...policyDependents(graph, after.data.id).keys(),
       ...policyDependents(previousGraph, after.data.id).keys(),
     ]);
-    affected = requirements.filter((r) =>
-      [...(r.data.policyIds ?? []), ...(r.data.glossaryIds ?? [])].some((id) =>
-        ids.has(id),
-      ),
+    affected = requirements.filter(
+      (r) =>
+        (!scope || r.data.project === scope.project) &&
+        [...(r.data.policyIds ?? []), ...(r.data.glossaryIds ?? [])].some(
+          (id) => ids.has(id),
+        ),
     );
   }
   const projects = new Set(affected.map((r) => r.data.project));
@@ -107,6 +122,9 @@ export async function captureDocumentChange(
       sourceKind: kind,
       sourceId: after.data.id,
       sourceRevision: after.revision,
+      ...(after.data.ontology
+        ? { ontologyDocId: after.data.ontology.docId }
+        : {}),
       title: after.data.name ?? after.data.featureName,
       before: previous,
       after: next,

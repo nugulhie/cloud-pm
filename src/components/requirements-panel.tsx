@@ -4,7 +4,7 @@ import { createId } from "../core/browser-id";
 import EditorDialog from "./editor-dialog";
 import RequirementCsvImport from "./requirement-csv-import";
 import GitHubAssigneeSelect from "./github-assignee-select";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   requirementStates,
   requirementLabel,
@@ -13,7 +13,11 @@ import {
 } from "../core/requirement-model";
 import type { Stored, Project, Feature, Task } from "../core/model";
 import MarkdownBody from "./markdown-lazy";
-import type { KnowledgeEntry } from "../core/knowledge-model";
+import { unavailablePolicies } from "../core/policy-dependencies";
+import {
+  inKnowledgeProject,
+  type KnowledgeEntry,
+} from "../core/knowledge-model";
 import ReferencePicker from "./reference-picker";
 import RequirementTasksDialog from "./requirement-tasks-dialog";
 import { requirementTaskIds } from "../core/requirement-model";
@@ -108,6 +112,21 @@ export default function RequirementsPanel({
       p.data.requirement === currentIssueRow?.data.id &&
       p.data.task === issueTask?.data.id,
   )?.data;
+  const policyOptions = useMemo(() => {
+    const policies = knowledge.filter(
+      (r) =>
+        r.data.kind === "policy" && inKnowledgeProject(r.data, formProject),
+    );
+    const blocked = unavailablePolicies(policies);
+    return policies.map((r) =>
+      blocked.has(r.data.id)
+        ? {
+            ...r.data,
+            disabledReason: "기준 정책을 볼 수 없어 새로 연결할 수 없습니다.",
+          }
+        : r.data,
+    );
+  }, [knowledge, formProject]);
   const managingRow = rows.find((r) => r.data.id === managingId);
   const issueProject = projects.find(
     (row) => row.data.id === currentIssueRow?.data.project,
@@ -441,19 +460,44 @@ export default function RequirementsPanel({
                           <span className="muted">—</span>
                         )}
                         {key === "policy" &&
-                          (r.policyIds ?? []).map((documentId) => {
+                          [
+                            ...(r.policyIds ?? []),
+                            ...(r.glossaryIds ?? []),
+                          ].map((documentId) => {
                             const doc = knowledge.find(
-                              (d) => d.data.id === documentId,
+                              (d) =>
+                                d.data.id === documentId &&
+                                inKnowledgeProject(d.data, r.project),
                             );
                             return doc ? (
                               <details key={documentId}>
                                 <summary>참조: {doc.data.name}</summary>
+                                {doc.data.ontology && (
+                                  <small className="muted">
+                                    {doc.data.kind === "policy"
+                                      ? "정책"
+                                      : "용어"}{" "}
+                                    · 온톨로지{" "}
+                                    {r.ontologyReferences?.some(
+                                      (ref) =>
+                                        ref.id === documentId &&
+                                        ref.versionId !==
+                                          doc.data.ontology?.versionId,
+                                    )
+                                      ? " · 연결 이후 버전 변경"
+                                      : ""}
+                                  </small>
+                                )}
                                 <MarkdownBody
                                   body={doc.data.content}
                                   repository=""
                                 />
                               </details>
-                            ) : null;
+                            ) : (
+                              <small className="muted" key={documentId}>
+                                참조 문서 확인 필요
+                              </small>
+                            );
                           })}
                       </td>
                     ),
@@ -636,23 +680,25 @@ export default function RequirementsPanel({
                 />
               </label>
               <ReferencePicker
-                key={`policy-${editing?.data.id ?? "new"}`}
+                key={`policy-${formProject}-${editing?.data.id ?? "new"}`}
                 name="policyIds"
                 label="관련 정책"
                 buttonLabel="정책 선택"
                 initial={editing?.data.policyIds}
-                options={knowledge
-                  .filter((r) => r.data.kind === "policy")
-                  .map((r) => r.data)}
+                options={policyOptions}
               />
               <ReferencePicker
-                key={`glossary-${editing?.data.id ?? "new"}`}
+                key={`glossary-${formProject}-${editing?.data.id ?? "new"}`}
                 name="glossaryIds"
                 label="관련 용어"
                 buttonLabel="용어 선택"
                 initial={editing?.data.glossaryIds}
                 options={knowledge
-                  .filter((r) => r.data.kind === "glossary")
+                  .filter(
+                    (r) =>
+                      r.data.kind === "glossary" &&
+                      inKnowledgeProject(r.data, formProject),
+                  )
                   .map((r) => r.data)}
               />
               <div className="form-grid">

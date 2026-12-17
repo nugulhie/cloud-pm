@@ -38,17 +38,19 @@ function pathLabel(path: { name: string }[], truncated?: boolean) {
 }
 export default function KnowledgeImpactPanel({
   id,
+  initialProject,
   api,
   onOpen,
 }: {
   id: string;
+  initialProject?: string;
   api: (path: string, body?: unknown) => Promise<any>;
   onOpen?: (kind: OpenKind, id: string) => void;
 }) {
   const apiRef = useRef(api);
   apiRef.current = api;
   const [kind, setKind] = useState<ImpactKind>("requirements");
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(initialProject ?? "");
   const [scope, setScope] = useState<"all" | "direct">("all");
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -98,6 +100,11 @@ export default function KnowledgeImpactPanel({
         <p className="muted">
           저장된 문서 v{data.document.revision} · 최종 수정{" "}
           {new Date(data.document.updatedAt).toLocaleString("ko-KR")}
+        </p>
+      )}
+      {data?.coverage === "project_scope" && (
+        <p className="muted">
+          온톨로지에서 이 프로젝트에 공개한 관계만 포함합니다.
         </p>
       )}
       {data?.policyRelations && (
@@ -164,6 +171,9 @@ export default function KnowledgeImpactPanel({
           }}
         >
           <option value="">모든 관련 프로젝트</option>
+          {project && !data?.projects.some((p) => p.id === project) && (
+            <option value={project}>선택한 프로젝트</option>
+          )}
           {(data?.projects ?? []).map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
