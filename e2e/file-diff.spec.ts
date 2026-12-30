@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("PR 파일 변경을 색상·줄 번호·파일 상태로 표시하고 모바일에서 내부 가로 스크롤한다", async ({
@@ -9,7 +10,7 @@ test("PR 파일 변경을 색상·줄 번호·파일 상태로 표시하고 모�
     "A".repeat(160) +
     '";\n\\ No newline at end of file';
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const pr = data.items.find(
       (row: { data: { kind: string } }) => row.data.kind === "pr",

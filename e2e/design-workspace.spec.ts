@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect, type Page } from "@playwright/test";
 
 async function navigate(page: Page, tab: string) {
@@ -10,7 +11,7 @@ test("대량 태스크에서도 확인 필요 작업이 먼저 보이고 취소�
   page,
 }) => {
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const original = data.tasks[0];
     const project = data.projects[0].data.id;
@@ -57,7 +58,7 @@ test("PRD 간단 보기에서 담당자와 태스크를 확인하고 전체 열 
   page,
 }) => {
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     data.requirements = [
       {
@@ -127,7 +128,7 @@ test("태스크는 Markdown 조회로 열리고 상태 변경 후 최신 버전�
   let task: any;
   let savedRevision = 0;
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     task ??= {
       ...data.tasks[0],
@@ -213,7 +214,7 @@ test("모바일 워크스페이스 창의 Esc는 먼저 창을 닫고 메뉴를 
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     data.viewer.userId = "navigation-review";
     await route.fulfill({ response, json: data });

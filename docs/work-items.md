@@ -25,7 +25,11 @@ PR 없이 `status:"done"`으로 완료하고 다른 상태로 재개방할 수 �
 
 ## 대시보드 데이터 크기
 
-`GET /api/dashboard`와 프로젝트 현황 MCP 응답은 GitHub 파일·patch를 포함하지 않는 목록 요약을 반환한다. 파일 변경은 `GET /api/github/item?id=owner%2Frepo%231`에서 단일 항목으로 읽는다. 인증과 저장소 접근 권한은 동일하게 적용하며 없는 항목과 접근할 수 없는 항목 모두 404를 반환한다. MCP `get_pull_request_changes`는 기존처럼 전체 파일 변경을 반환한다. UI는 상세를 여는 동안 로딩·실패·재시도를 표시하며 목록의 원본 데이터나 DB 파일 변경을 삭제하지 않는다.
+`GET /api/dashboard`와 프로젝트 현황 MCP 응답은 GitHub 본문·파일·patch를 포함하지 않는 목록 요약을 반환한다. 파일 변경은 `GET /api/github/item?id=owner%2Frepo%231`에서 단일 항목으로 읽는다. 인증과 저장소 접근 권한은 동일하게 적용하며 없는 항목과 접근할 수 없는 항목 모두 404를 반환한다. MCP `get_pull_request_changes`는 기존처럼 전체 파일 변경을 반환한다. UI는 상세를 여는 동안 로딩·실패·재시도를 표시하며 목록의 원본 데이터나 DB 파일 변경을 삭제하지 않는다.
+
+`GET /api/dashboard`는 응답 헤더 `X-Dashboard-Version`으로 현재 버전을 알려 준다. 다음 요청에서 이 값을 `X-Dashboard-Version` 요청 헤더로 보내면 바뀐 부분만 `{ "delta": true, "core"?, "items"? }`로 받는다. 변경이 없으면 `{ "delta": true }`만 반환한다. `items.rows`에는 변경되었거나 새로 생긴 GitHub 항목과 누락 방지를 위해 직전 60초의 항목이 들어 있고, `items.count`와 `items.revisions`로 병합 결과를 검증한다. 헤더가 없거나 버전이 맞지 않는 경우, 접근 범위가 줄어든 경우에는 전체를 반환하므로 기존 호출자는 그대로 사용할 수 있다. 화면은 15초마다 이 방식으로 갱신하고 검증에 실패하면 전체를 다시 받는다.
+
+MCP의 태스크·프로젝트·PRD 조회는 필요한 종류의 자료만 읽는다. `get_project_status`는 기존 계약대로 전체 현황을 반환하므로 단순 조회에는 `query_tasks`나 `list_github_activities`를 사용한다.
 
 ## PR 파일 변경 표시
 

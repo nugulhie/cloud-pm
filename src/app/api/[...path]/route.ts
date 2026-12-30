@@ -109,10 +109,17 @@ async function handle(request: Request, { path }: { path: string[] }) {
         );
       if (route === "notifications")
         return NextResponse.json(await service.listNotifications());
-      if (route === "dashboard")
-        return NextResponse.json(await service.dashboard(), {
-          headers: { "Cache-Control": "no-store" },
+      if (route === "dashboard") {
+        const { version, body } = await service.dashboardUpdate(
+          request.headers.get("x-dashboard-version"),
+        );
+        return NextResponse.json(body, {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Dashboard-Version": version,
+          },
         });
+      }
       if (route === "jobs")
         return NextResponse.json(await service.listSyncJobs());
       if (route === "history")

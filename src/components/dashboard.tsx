@@ -51,6 +51,11 @@ import { useEffect, useState, useRef, useMemo, type FormEvent } from "react";
 import type { SyncJob } from "../jobs/queue";
 import type { Service } from "../core/service";
 import type { Task, Project, Feature, Stored, GitHubItem } from "../core/model";
+import {
+  applyDashboardDelta,
+  matchesItems,
+  parseDashboardVersion,
+} from "../core/dashboard-delta";
 type Data = Awaited<ReturnType<Service["dashboard"]>>;
 // Someone the queue can hand a task to. Service accounts come first; a
 // workspace with none offers the repository's GitHub users instead, which is
@@ -380,6 +385,14 @@ export default function Dashboard() {
   const [bodyMode, setBodyMode] = useState<"preview" | "source">("preview");
   const [jobs, setJobs] = useState<SyncJob[]>([]);
   async function api(path: string, body?: unknown, signal?: AbortSignal) {
+    return (await request(path, body, signal)).result;
+  }
+  async function request(
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    version?: string,
+  ) {
     const generation = accountGeneration.current;
     const response = await fetch(`/api/${path}`, {
       cache: "no-store",
@@ -391,6 +404,7 @@ export default function Dashboard() {
         ...(workspaceRef.current
           ? { "X-Workspace-Id": workspaceRef.current }
           : {}),
+        ...(version ? { "X-Dashboard-Version": version } : {}),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -408,13 +422,43 @@ export default function Dashboard() {
       throw new Error(
         "워크스페이스가 변경되어 이전 요청의 결과를 취소했습니다.",
       );
-    return result;
+    return { result, version: response.headers.get("x-dashboard-version") };
+  }
+  // 마지막으로 받은 버전 이후 달라진 부분만 받아 합친다.
+  const received = useRef<{
+    generation: number;
+    version: string;
+    data: Data;
+  } | null>(null);
+  async function pull(): Promise<Data> {
+    const generation = accountGeneration.current;
+    const known =
+      received.current?.generation === generation ? received.current : null;
+    let response = await request(
+      "dashboard",
+      undefined,
+      undefined,
+      known?.version,
+    );
+    let next: Data | null = response.result.delta
+      ? known && applyDashboardDelta(known.data, response.result)
+      : response.result;
+    if (!next) {
+      response = await request("dashboard");
+      next = response.result as Data;
+    }
+    const state = parseDashboardVersion(response.version);
+    received.current =
+      state && matchesItems(next.items, state)
+        ? { generation, version: response.version!, data: next }
+        : null;
+    return next;
   }
   async function load() {
     const generation = accountGeneration.current;
     setBusy(true);
     try {
-      let next = await api("dashboard");
+      let next = await pull();
       const workspace = next.viewer.workspaceId ?? "main";
       if (
         next.viewer.role === "write" &&
@@ -423,7 +467,7 @@ export default function Dashboard() {
         migratedWorkspaces.current.add(workspace);
         try {
           const migration = await api("work-items/migrate", {});
-          if (migration.created) next = await api("dashboard");
+          if (migration.created) next = await pull();
         } catch (migrationError) {
           // Housekeeping nobody asked for. The dashboard already loaded, so a
           // failure here is not the reader's error: retry on the next load and
@@ -597,10 +641,15 @@ export default function Dashboard() {
       if (document.hidden) return;
       try {
         const generation = accountGeneration.current;
-        const next = await api("dashboard");
+        const before = received.current?.data;
+        const next = await pull();
         // Keep the previous object when nothing changed so the view does not re-render.
         if (active && generation === accountGeneration.current)
-          setData((previous) => (sameJson(previous, next) ? previous : next));
+          setData((previous) =>
+            previous && (next === before || sameJson(previous, next))
+              ? previous
+              : next,
+          );
         if (tab === tabs[4]) {
           const nextJobs = await api("jobs");
           if (active)

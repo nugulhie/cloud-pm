@@ -77,7 +77,7 @@ export function createMcpServer(service: Service) {
       annotations: read,
     },
     async ({ kind, query, status, project }) => {
-      const data = await service.dashboard();
+      const data = await service.read("knowledge");
       if (project && !data.projects.some((p) => p.data.id === project))
         throw new DomainError("프로젝트가 없거나 접근할 수 없습니다.", 404);
       return result(
@@ -146,7 +146,7 @@ export function createMcpServer(service: Service) {
       annotations: read,
     },
     async ({ project }) => {
-      const data = await service.dashboard();
+      const data = await service.read("requirements", "requirementIssues");
       return result({
         requirements: data.requirements.filter(
           (r) => !project || r.data.project === project,
@@ -263,7 +263,7 @@ export function createMcpServer(service: Service) {
       query,
       dueBefore,
     }) => {
-      const d = await service.dashboard();
+      const d = await service.read("tasks");
       return result(
         d.tasks.filter(
           (t) =>

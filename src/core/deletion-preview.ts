@@ -1,6 +1,9 @@
 import type { Service } from "./service";
 
-type Data = Awaited<ReturnType<Service["dashboard"]>>;
+type Data = Pick<
+  Awaited<ReturnType<Service["dashboard"]>>,
+  "tasks" | "requirements" | "links"
+>;
 
 // UI preview only. The server rechecks permissions, revisions and dependencies.
 export function deletionImpact(

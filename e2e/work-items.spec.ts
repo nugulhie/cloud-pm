@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("GitHub 종류·프로젝트 필터와 담당자·리뷰·라벨을 함께 표시한다", async ({
@@ -5,7 +6,7 @@ test("GitHub 종류·프로젝트 필터와 담당자·리뷰·라벨을 함께 
 }) => {
   const details = new Map<string, unknown>();
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const base = data.items[0];
     data.projects = [

@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
@@ -209,7 +210,7 @@ test("Asana CSV·JSON 파일을 선택·중복 유지·갱신으로 가져오고
   let importedProject = "";
   let firstDashboard = true;
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     if (firstDashboard) {
       firstDashboard = false;

@@ -1,3 +1,4 @@
+import { parseDashboardVersion, type DashboardDelta } from "./dashboard-delta";
 import {
   pendingDependencies,
   validateDependencies,
@@ -94,6 +95,17 @@ type TaskWriteContext = {
   features: Map<string, Stored<Feature>>;
   authorizedProjects: Set<string>;
 };
+type Sections = {
+  projects: Stored<Project>[];
+  features: Stored<Feature>[];
+  tasks: Stored<Task>[];
+  links: Stored<Link>[];
+  repositories: Stored<{ name: string }>[];
+  requirements: Stored<Requirement>[];
+  requirementIssues: Stored<IssuePublication>[];
+  knowledge: Stored<KnowledgeEntry>[];
+};
+type Section = Exclude<keyof Sections, "projects">;
 export class Service {
   async ontology(operation: string, input: unknown) {
     const service = new Ontology(this.store, this.actor);
@@ -391,7 +403,22 @@ export class Service {
   }
   async getKnowledgeImpact(input: unknown) {
     const query = knowledgeImpactQuery.parse(input);
-    const data = await this.dashboard();
+    const data = await this.read(
+      "knowledge",
+      "features",
+      "tasks",
+      "links",
+      "requirements",
+      "requirementIssues",
+    );
+    const items = await this.githubItems({
+      ids: [
+        ...data.links.map((r) => r.data.item),
+        ...data.requirementIssues.map(
+          (r) => `${r.data.repository.toLowerCase()}#${r.data.number}`,
+        ),
+      ],
+    });
     const document = data.knowledge.find(
       (r) =>
         r.data.id === query.id &&
@@ -412,6 +439,7 @@ export class Service {
       document,
       {
         ...data,
+        items,
         requirementIssues: data.requirementIssues.filter(
           (r) => !allowed || allowed.has(r.data.repository.toLowerCase()),
         ),
@@ -524,7 +552,7 @@ export class Service {
     );
   }
   async taskDependencies(taskId: string) {
-    const tasks = (await this.dashboard()).tasks.map((r) => r.data);
+    const tasks = (await this.read("tasks")).tasks.map((r) => r.data);
     const task = tasks.find((t) => t.id === taskId);
     if (!task) throw new DomainError("태스크 접근 권한이 없습니다.", 403);
     return taskDependencyInfo(task, tasks);
@@ -533,7 +561,7 @@ export class Service {
     return new Collaboration(
       this.store,
       this.actor,
-      async () => (await this.workflowSnapshot()).tasks,
+      async () => (await this.read("tasks")).tasks,
     );
   }
   async listComments(task: string) {
@@ -682,72 +710,214 @@ export class Service {
       scope,
     };
   }
-  async dashboard() {
+  // 권한 범위의 프로젝트와 요청한 종류만 읽는다. 모든 조회가 같은 필터를 거친다.
+  async read<K extends Section = never>(
+    ...sections: K[]
+  ): Promise<Pick<Sections, K | "projects">> {
     const missingPrefix = await this.store.query<{ missing: boolean }>(
       "SELECT EXISTS(SELECT 1 FROM records WHERE workspace_id=$1 AND kind='project' AND NOT (data ? '_deleted') AND NOT (data ? 'featurePrefix')) AS missing",
       [this.store.workspaceId],
     );
     if (missingPrefix[0]?.missing) await this.withTaskGraph(async () => {});
+    const wanted = new Set<Section>(sections);
+    const scope = this.actor.repositories;
+    // 연결의 열람 권한은 태스크와 GitHub 항목 양쪽에 따른다.
+    const needsTasks = wanted.has("tasks") || (scope && wanted.has("links"));
+    const load = <T>(name: Section, kind: string) =>
+      wanted.has(name) ? this.store.list<T>(kind) : [];
     let [
       projects,
       features,
       tasks,
-      items,
-      syncs,
       links,
       repositories,
-      activeSync,
       requirements,
       requirementIssues,
-      knowledge,
     ] = await Promise.all([
       this.store.list<Project>("project"),
-      this.store.list<Feature>("feature"),
-      this.store.list<Task>("task"),
-      this.store.list<GitHubItem>("github", {
-        excludeGitHubFiles: true,
-        excludeGitHubBody: true,
-      }),
-      this.store.list<SyncRun>("sync"),
-      this.store.list<Link>("link"),
-      this.store.list<{ name: string }>("repository"),
-      this.store.query(
-        "SELECT name FROM sync_leases WHERE name='github-sync' AND expires_at>now()",
-      ),
-      this.store.list<Requirement>("requirement"),
-      this.store.list<IssuePublication>("requirement-issue"),
-      this.store.list<KnowledgeEntry>("knowledge"),
+      load<Feature>("features", "feature"),
+      needsTasks ? this.store.list<Task>("task") : [],
+      load<Link>("links", "link"),
+      load<{ name: string }>("repositories", "repository"),
+      load<Requirement>("requirements", "requirement"),
+      load<IssuePublication>("requirementIssues", "requirement-issue"),
     ]);
-    if (this.actor.repositories) {
-      const allowed = new Set(this.actor.repositories);
-      projects = projects.filter((p) =>
-        p.data.repositories.every((r) => allowed.has(r.toLowerCase())),
-      );
-      const visibleProjects = new Set(projects.map((p) => p.data.id));
-      requirements = requirements.filter((r) =>
-        visibleProjects.has(r.data.project),
-      );
-      requirementIssues = requirementIssues.filter((r) =>
-        visibleProjects.has(r.data.project),
-      );
-      features = features.filter((f) => visibleProjects.has(f.data.project));
-      tasks = tasks.filter((t) => visibleProjects.has(t.data.project));
-      items = items.filter((i) => allowed.has(i.data.repository.toLowerCase()));
-      const taskIds = new Set(tasks.map((t) => t.data.id)),
-        itemIds = new Set(items.map((i) => i.data.id));
-      links = links.filter(
-        (l) => taskIds.has(l.data.task) && itemIds.has(l.data.item),
-      );
+    if (scope) {
+      const allowed = new Set(scope);
+      projects = projects.filter((p) => this.canProject(p.data));
+      const visible = new Set(projects.map((p) => p.data.id));
+      const inProject = <T extends { project: string }>(rows: Stored<T>[]) =>
+        rows.filter((r) => visible.has(r.data.project));
+      features = inProject(features);
+      tasks = inProject(tasks);
+      requirements = inProject(requirements);
+      requirementIssues = inProject(requirementIssues);
       repositories = repositories.filter((r) =>
         allowed.has(r.data.name.toLowerCase()),
       );
-      syncs = syncs.filter((s) => s.data.userId === this.actor.userId);
+      if (links.length) {
+        const taskIds = new Set(tasks.map((t) => t.data.id)),
+          itemIds = new Set(
+            await this.store.githubIds(
+              links.map((l) => l.data.item),
+              scope,
+            ),
+          );
+        links = links.filter(
+          (l) => taskIds.has(l.data.task) && itemIds.has(l.data.item),
+        );
+      }
     }
+    const knowledge = wanted.has("knowledge")
+      ? await loadKnowledge(
+          this.store,
+          this.actor,
+          projects.map((r) => r.data.id),
+        )
+      : [];
+    const loaded: Sections = {
+      projects,
+      features,
+      tasks,
+      links,
+      repositories,
+      requirements,
+      requirementIssues,
+      knowledge,
+    };
+    return loaded;
+  }
+  // 단일 항목은 해당 행과 소속 프로젝트만 읽어 권한을 확인한다.
+  async readOne(
+    kind: "project" | "feature" | "task" | "requirement",
+    id: string,
+  ) {
+    if (kind === "project") {
+      const project = (await this.read()).projects.find(
+        (row) => row.data.id === id,
+      );
+      return project ?? null;
+    }
+    const row = await this.store.get<Feature | Task | Requirement>(kind, id);
+    if (!row) return null;
+    if (this.actor.repositories) {
+      const project = await this.store.get<Project>(
+        "project",
+        row.data.project,
+      );
+      if (!project || !this.canProject(project.data)) return null;
+    }
+    return row;
+  }
+  // 본문과 diff를 뺀 GitHub 항목 요약
+  async githubItems(
+    options: {
+      ids?: string[];
+      repositories?: string[];
+      changedSince?: number;
+      state?: string;
+      itemKind?: string;
+    } = {},
+  ) {
+    const scope = this.actor.repositories?.map((r) => r.toLowerCase());
+    const repositories = options.repositories
+      ? options.repositories
+          .map((r) => r.toLowerCase())
+          .filter((r) => !scope || scope.includes(r))
+      : scope;
+    return this.store.list<GitHubItem>("github", {
+      ...options,
+      repositories,
+      excludeGitHubFiles: true,
+      excludeGitHubBody: true,
+    });
+  }
+  async dashboard() {
+    const [core, items] = await Promise.all([
+      this.dashboardCore(),
+      this.githubItems(),
+    ]);
+    return { ...core, items };
+  }
+  // 화면이 가진 버전을 받아 달라진 부분만 돌려준다.
+  async dashboardUpdate(known?: string | null) {
+    // 집계를 먼저 읽어, 조회 도중 바뀐 항목은 다음 요청에서 다시 보낸다.
+    const state = await this.store.githubState(this.actor.repositories);
+    const core = await this.dashboardCore();
+    const { briefing, ...stable } = core;
+    const digest = (value: unknown) =>
+      createHash("sha256").update(JSON.stringify(value)).digest("hex");
+    // 앞 16자는 접근 범위다. 범위가 바뀌면 이전 항목을 남기지 않도록 전체를 보낸다.
+    const scope = digest([...(this.actor.repositories ?? ["*"])].sort()).slice(
+      0,
+      16,
+    );
+    const hash = scope + digest([stable, briefing.text]).slice(16);
+    const version = `${hash}.${state.count}.${state.revisions}.${state.changedAt}`;
+    const previous = parseDashboardVersion(known);
+    if (
+      !previous ||
+      !previous.core.startsWith(scope) ||
+      state.count < previous.count
+    )
+      return { version, body: { ...core, items: await this.githubItems() } };
+    const body: DashboardDelta<typeof core> = { delta: true };
+    if (previous.core !== hash) body.core = core;
+    if (
+      previous.count !== state.count ||
+      previous.revisions !== state.revisions ||
+      previous.changedAt !== state.changedAt
+    )
+      body.items = {
+        count: state.count,
+        revisions: state.revisions,
+        // 늦게 커밋된 트랜잭션의 이전 시각도 포함하도록 겹쳐 읽는다.
+        rows: await this.githubItems({
+          changedSince: Math.max(0, previous.changedAt - 60_000_000),
+        }),
+      };
+    return { version, body };
+  }
+  private async dashboardCore() {
+    const [
+      {
+        projects,
+        features,
+        tasks,
+        links,
+        repositories,
+        requirements,
+        requirementIssues,
+      },
+      allSyncs,
+      activeSync,
+    ] = await Promise.all([
+      this.read(
+        "features",
+        "tasks",
+        "links",
+        "repositories",
+        "requirements",
+        "requirementIssues",
+      ),
+      this.store.list<SyncRun>("sync"),
+      this.store.query(
+        "SELECT name FROM sync_leases WHERE name='github-sync' AND expires_at>now()",
+      ),
+    ]);
+    const syncs = this.actor.repositories
+      ? allSyncs.filter((s) => s.data.userId === this.actor.userId)
+      : allSyncs;
+    const linkedIds = links
+      .filter((l) => l.data.status === "approved")
+      .map((l) => l.data.item);
+    const items = linkedIds.length
+      ? await this.githubItems({ ids: linkedIds })
+      : [];
     const view = await knowledgeView(
       this.store,
       this.actor,
       projects.map((r) => r.data.id),
-      knowledge,
     );
     const now = taskToday();
     const taskValues = tasks.map((row) => row.data);
@@ -797,7 +967,6 @@ export class Service {
       knowledge: view.rows,
       ontology: view.ontology,
       tasks,
-      items,
       syncs: syncs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
       links,
       attention,
@@ -894,7 +1063,7 @@ export class Service {
   async migrateWorkItems() {
     requireWrite(this.actor);
     return this.withTaskGraph(async (service) => {
-      const dashboard = await service.dashboard();
+      const dashboard = await service.read("features", "tasks");
       let created = 0;
       for (const { data: feature } of dashboard.features) {
         if (feature.name === "작업" && feature.id.startsWith("work-")) continue;
@@ -1154,7 +1323,7 @@ export class Service {
       Object.keys(data.patch).some((key) => !allowed.includes(key))
     )
       throw new DomainError("일괄 수정 필드를 확인하세요.");
-    const dashboard = await this.dashboard();
+    const dashboard = await this.read("features", "tasks");
     const rows =
       data.kind === "project"
         ? dashboard.projects
@@ -1217,7 +1386,7 @@ export class Service {
         ids: z.array(z.string()).min(1).max(100),
       })
       .parse(input);
-    const data = await this.dashboard();
+    const data = await this.read("features", "tasks", "requirements", "links");
     const rows =
       kind === "project"
         ? data.projects
@@ -1237,7 +1406,19 @@ export class Service {
   async patchEntity(input: unknown) {
     requireWrite(this.actor);
     const value = entityPatchInput.parse(input);
-    const data = await this.dashboard();
+    const data = await this.read(
+      ...(value.kind === "project"
+        ? []
+        : [
+            (
+              {
+                task: "tasks",
+                requirement: "requirements",
+                knowledge: "knowledge",
+              } as const
+            )[value.kind],
+          ]),
+    );
     const rows =
       value.kind === "project"
         ? data.projects
@@ -1290,7 +1471,12 @@ export class Service {
           .max(100),
       })
       .parse(input);
-    const dashboard = await this.dashboard();
+    const dashboard = await this.read(
+      "features",
+      "tasks",
+      "links",
+      "requirementIssues",
+    );
     const rows =
       kind === "project"
         ? dashboard.projects
@@ -1465,9 +1651,10 @@ export class Service {
       : null;
     if (data.feature && (!feature || feature.data.project !== data.project))
       throw new DomainError("프로젝트에 속한 기능을 선택하세요.");
-    const dashboard = await this.dashboard();
+    const dashboard = await this.read("tasks", "links");
+    const found = await this.githubItems({ ids: data.items });
     const items = [...new Set(data.items)].map(
-      (id) => dashboard.items.find((i) => i.data.id === id)?.data,
+      (id) => found.find((i) => i.data.id === id)?.data,
     );
     if (
       items.some(
@@ -1666,7 +1853,10 @@ export class Service {
     );
   }
   async history() {
-    return changeHistory(this.store, this.actor, await this.dashboard());
+    const visible = await this.read("tasks", "knowledge");
+    return changeHistory(this.store, this.actor, {
+      ...visible,
+    });
   }
   async listSyncJobs() {
     const jobs = await new SyncQueue(this.store).list();

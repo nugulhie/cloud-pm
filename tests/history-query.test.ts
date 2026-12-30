@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Store } from "../src/db/store";
 import { changeHistory, changeHistoryQuery } from "../src/core/history";
 
-const visible = { projects: [], tasks: [], items: [] };
+const visible = { projects: [], tasks: [] };
 
 test("최신 300개 이력에서도 조회 범위 밖의 직전 버전과 Markdown 원문을 보존한다", async () => {
   const store = new Store();

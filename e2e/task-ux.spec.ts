@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("태스크 기본 계층·압축 필터·전체 관계 집계·첫 화면·입력 보존을 확인한다", async ({
@@ -50,7 +51,7 @@ test("태스크 기본 계층·압축 필터·전체 관계 집계·첫 화면·
       route.abort(),
     );
     await page.route("**/api/dashboard", async (route) => {
-      const response = await route.fetch();
+      const response = await route.fetch(fullDashboard(route));
       const data = await response.json();
       data.mode = "live";
       data.viewer.userId = "ux-viewer";

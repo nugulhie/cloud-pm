@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 test("PM 현황, 태스크 수정, PR 파일 변경 및 모바일 화면", async ({ page }) => {
   const errors: string[] = [];
@@ -174,7 +175,7 @@ test("PR·이슈 본문을 Markdown으로 렌더링하고 원문으로 전환한
   const body =
     "# 변경 목적\n\n|항목|상태|\n|---|---|\n|인증|완료|\n\n- [x] 구현 완료\n\n```ts\nconst ready = true;\n```\n\n<script>window.markdownInjected=true</script>";
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     data.items[0].data.body = body;
     data.items[0].data.title = "Markdown PR 테스트";
@@ -844,7 +845,7 @@ test("워크스페이스를 생성·전환하고 기존 화면의 프로젝트 �
     await route.fulfill({ json: created });
   });
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch(),
+    const response = await route.fetch(fullDashboard(route)),
       data = await response.json();
     data.viewer.userId = "owner";
     data.viewer.workspaceId = currentId;
@@ -1169,7 +1170,7 @@ test("조회 전용 사용자는 화면을 확인하고 수정 동작은 비활�
   page,
 }) => {
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch(),
+    const response = await route.fetch(fullDashboard(route)),
       data = await response.json();
     data.viewer.role = "read";
     data.viewer.workspaceRole = "viewer";

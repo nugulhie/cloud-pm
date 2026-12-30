@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 test.use({ actionTimeout: 10000, navigationTimeout: 60000 });
 test.beforeEach(async ({ page }) => {
@@ -199,7 +200,7 @@ test("읽기 화면에서 영향 조회 실패를 재시도하고 빈 연결을 
   });
   expect(created.ok()).toBeTruthy();
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch(),
+    const response = await route.fetch(fullDashboard(route)),
       data = await response.json();
     data.viewer.role = "read";
     await route.fulfill({ response, json: data });

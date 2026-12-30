@@ -70,7 +70,7 @@ export function registerWorkTools(server: McpServer, service: Service) {
       annotations: read,
     },
     async ({ query, offset, limit }) => {
-      const data = await service.dashboard();
+      const data = await service.read();
       return result(
         page(
           data.projects.filter(
@@ -87,13 +87,13 @@ export function registerWorkTools(server: McpServer, service: Service) {
     },
   );
   for (const [tool, key, description] of [
-    ["get_project", "projects", "프로젝트 상세와 최신 revision 조회"],
+    ["get_project", "project", "프로젝트 상세와 최신 revision 조회"],
     [
       "get_task",
-      "tasks",
+      "task",
       "기능·태스크 상세와 최신 revision 조회. feature는 내부 호환 식별자",
     ],
-    ["get_requirement", "requirements", "PRD 상세와 최신 revision 조회"],
+    ["get_requirement", "requirement", "PRD 상세와 최신 revision 조회"],
     ["get_knowledge", "knowledge", "정책·용어집 상세와 최신 revision 조회"],
   ] as const) {
     server.registerTool(
@@ -106,8 +106,10 @@ export function registerWorkTools(server: McpServer, service: Service) {
       },
       async (input: { id: string; project?: string }) => {
         const { id } = input;
-        const data = await service.dashboard();
-        if (key === "knowledge" && "project" in input && input.project) {
+        if (key !== "knowledge")
+          return result((await service.readOne(key, id)) ?? missing());
+        const data = await service.read("knowledge");
+        if (input.project) {
           if (!data.projects.some((p) => p.data.id === input.project))
             return missing();
           return result(
@@ -119,7 +121,9 @@ export function registerWorkTools(server: McpServer, service: Service) {
             ) ?? missing(),
           );
         }
-        return result(data[key].find((row) => row.data.id === id) ?? missing());
+        return result(
+          data.knowledge.find((row) => row.data.id === id) ?? missing(),
+        );
       },
     );
   }
@@ -159,12 +163,17 @@ export function registerWorkTools(server: McpServer, service: Service) {
       offset,
       limit,
     }) => {
-      const data = await service.dashboard();
+      const data = await service.read();
       const scope = project
         ? (data.projects.find((row) => row.data.id === project)?.data ??
           missing())
         : null;
-      const rows = data.items
+      const items = await service.githubItems({
+        repositories: repository ? [repository] : scope?.repositories,
+        state: state ?? (hideClosed ? "open" : undefined),
+        itemKind: kind,
+      });
+      const rows = items
         .filter(
           ({ data: item }) =>
             (!scope ||
@@ -216,7 +225,7 @@ export function registerWorkTools(server: McpServer, service: Service) {
             },
           };
         }),
-        collection: data.collection,
+        collection: { since: process.env.GITHUB_SYNC_SINCE ?? null },
       });
     },
   );
@@ -244,7 +253,7 @@ export function registerWorkTools(server: McpServer, service: Service) {
       annotations: read,
     },
     async ({ task, project, status, offset, limit }) => {
-      const data = await service.dashboard();
+      const data = await service.read("tasks", "links");
       if (project && !data.projects.some((row) => row.data.id === project))
         missing();
       if (task && !data.tasks.some((row) => row.data.id === task)) missing();
@@ -303,7 +312,7 @@ export function registerWorkTools(server: McpServer, service: Service) {
       annotations: read,
     },
     async ({ project }) => {
-      const data = await service.dashboard();
+      const data = await service.read("tasks");
       const row =
         data.projects.find((row) => row.data.id === project) ?? missing();
       return result({

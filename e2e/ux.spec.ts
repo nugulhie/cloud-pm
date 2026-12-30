@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("작업 작성 창에서 키보드 이동과 배경 클릭으로 입력을 보호한다", async ({
@@ -54,7 +55,7 @@ test("활동을 나누어 표시하고 호환 프로젝트만 연결하며 필�
 }) => {
   const imported: unknown[] = [];
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const base = data.items[0];
     data.projects = [

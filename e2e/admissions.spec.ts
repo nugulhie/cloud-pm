@@ -133,6 +133,10 @@ test("워크스페이스 개인 초대와 코드 신청을 관리자가 승인�
       ).status(),
     ).toBe(403);
   } finally {
+    // 같은 계정을 쓰는 다음 테스트가 기본 워크스페이스에서 시작하게 한다.
+    await page.request.post("/api/auth/workspaces/switch", {
+      data: { id: "main" },
+    });
     await guest.context().close();
     await codeGuest.context().close();
   }

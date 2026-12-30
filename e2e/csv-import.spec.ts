@@ -1,3 +1,4 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("Notion CSV 업로드로 PRD를 채우고 같은 파일의 중복을 막는다", async ({
@@ -91,7 +92,7 @@ test("닫힌 PR·이슈와 머지 완료는 기본 숨김이며 필터로 다시
   page,
 }) => {
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const base = data.items[0];
     data.items = [

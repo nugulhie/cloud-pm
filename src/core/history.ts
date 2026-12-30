@@ -1,7 +1,7 @@
 import { knowledgeHistoryAccess } from "../ontology/storage";
 import type { KnowledgeEntry } from "./knowledge-model";
 import { Store } from "../db/store";
-import type { Actor, Project, Task, GitHubItem, Stored } from "./model";
+import type { Actor, Project, Task, Stored } from "./model";
 export interface ChangeEvent {
   id: string;
   kind: string;
@@ -169,13 +169,11 @@ export async function changeHistory(
   visible: {
     projects: Stored<Project>[];
     tasks: Stored<Task>[];
-    items: Stored<GitHubItem>[];
     knowledge?: Stored<KnowledgeEntry>[];
   },
 ) {
   const projects = new Set(visible.projects.map((p) => p.data.id)),
-    tasks = new Set(visible.tasks.map((t) => t.data.id)),
-    items = new Set(visible.items.map((i) => i.data.id));
+    tasks = new Set(visible.tasks.map((t) => t.data.id));
   const rows = await store.query<{
     id: string;
     kind: string;
@@ -185,6 +183,22 @@ export async function changeHistory(
     value: Record<string, unknown>;
     previous: Record<string, unknown> | null;
   }>(changeHistoryQuery, [store.workspaceId]);
+  const items = new Set(
+    actor.repositories
+      ? await store.githubIds(
+          rows.flatMap((row) =>
+            row.kind === "github"
+              ? [row.entity_id]
+              : row.kind === "link"
+                ? [row.value, row.previous].flatMap((v) =>
+                    v?.item ? [String(v.item)] : [],
+                  )
+                : [],
+          ),
+          actor.repositories,
+        )
+      : [],
+  );
   const names = new Map(
     (
       await store.query<{ login: string; display_name: string }>(

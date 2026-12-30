@@ -169,6 +169,11 @@ export class Store {
       excludeGitHubFiles?: boolean;
       excludeGitHubBody?: boolean;
       repositories?: string[];
+      ids?: string[];
+      // 이 시각(마이크로초) 이후에 바뀐 행만 읽는다.
+      changedSince?: number;
+      state?: string;
+      itemKind?: string;
     } = {},
   ): Promise<Stored<T>[]> {
     // 큰 필드는 서버 메모리로 옮기기 전에 DB에서 제외한다.
@@ -177,24 +182,59 @@ export class Store {
       "data" +
       (github && options.excludeGitHubFiles ? " - 'files'" : "") +
       (github && options.excludeGitHubBody ? " - 'body'" : "");
-    const scoped = github && options.repositories;
+    const values: unknown[] = [kind, this.recordWorkspace(kind)];
+    let where = "";
+    const filter = (sql: string, value: unknown) => {
+      if (value !== undefined) where += ` AND ${sql}$${values.push(value)}`;
+    };
+    // 행을 고르는 조건을 먼저 두어 큰 JSON을 읽는 행을 줄인다.
+    if (options.ids)
+      where += ` AND id=ANY($${values.push(options.ids)}::text[])`;
+    if (options.changedSince !== undefined)
+      where += ` AND updated_at>=to_timestamp($${values.push(options.changedSince)}::double precision/1000000)`;
+    if (github && options.repositories)
+      where += ` AND lower(data->>'repository')=ANY($${values.push(options.repositories.map((name) => name.toLowerCase()))}::text[])`;
+    if (github) {
+      filter("data->>'state'=", options.state);
+      filter("data->>'kind'=", options.itemKind);
+    }
     const rows = await this.query<{
       data: T;
       revision: number;
       updated_at: Date | string;
     }>(
-      `SELECT ${data} AS data, revision, updated_at FROM records WHERE kind=$1 AND workspace_id=$2 AND NOT (data ? '_deleted')${scoped ? " AND lower(data->>'repository')=ANY($3::text[])" : ""} ORDER BY id`,
-      [
-        kind,
-        this.recordWorkspace(kind),
-        ...(scoped ? [scoped.map((name) => name.toLowerCase())] : []),
-      ],
+      `SELECT ${data} AS data, revision, updated_at FROM records WHERE kind=$1 AND workspace_id=$2 ${where} AND NOT (data ? '_deleted') ORDER BY id`,
+      values,
     );
     return rows.map((r) => ({
       data: r.data,
       revision: r.revision,
       updatedAt: new Date(r.updated_at).toISOString(),
     }));
+  }
+  // JSON을 읽지 않고 행 정보만으로 변경 여부를 판단한다.
+  async githubState(repositories?: string[]) {
+    const rows = await this.query<Record<string, string>>(
+      `SELECT count(*) AS count,COALESCE(sum(revision),0) AS revisions,
+        COALESCE(floor(extract(epoch FROM max(updated_at))*1000000),0)::bigint AS changed_at
+       FROM records WHERE workspace_id='main' AND kind='github'
+         AND ($1::text[] IS NULL OR lower(split_part(id,'#',1))=ANY($1::text[]))`,
+      [repositories?.map((name) => name.toLowerCase()) ?? null],
+    );
+    return {
+      count: Number(rows[0]!.count),
+      revisions: Number(rows[0]!.revisions),
+      changedAt: Number(rows[0]!.changed_at),
+    };
+  }
+  // 주어진 항목 중 허용된 저장소에 속한 ID만 돌려준다.
+  async githubIds(ids: string[], repositories: string[]) {
+    if (!ids.length) return [];
+    const rows = await this.query<{ id: string }>(
+      "SELECT id FROM records WHERE workspace_id='main' AND kind='github' AND id=ANY($1::text[]) AND lower(data->>'repository')=ANY($2::text[]) AND NOT (data ? '_deleted')",
+      [ids, repositories.map((name) => name.toLowerCase())],
+    );
+    return rows.map((row) => row.id);
   }
   async githubBodies(ids: string[]) {
     const rows = await this.query<{ id: string; body: string | null }>(

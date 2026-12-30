@@ -1,10 +1,11 @@
+import { fullDashboard } from "./full-dashboard";
 import { test, expect } from "@playwright/test";
 
 test("GitHub 활동은 원본 변경 최신순이며 수집 시각을 변경 시각과 구분한다", async ({
   page,
 }) => {
   await page.route("**/api/dashboard", async (route) => {
-    const response = await route.fetch();
+    const response = await route.fetch(fullDashboard(route));
     const data = await response.json();
     const base = data.items[0];
     data.items = [
@@ -57,4 +58,19 @@ test("GitHub 활동은 원본 변경 최신순이며 수집 시각을 변경 시
     "datetime",
     "2026-10-28T01:00:00Z",
   );
+});
+
+test("다음 자동 갱신은 바뀐 부분만 받는다", async ({ page }) => {
+  test.setTimeout(60000);
+  const first = page.waitForResponse((r) => r.url().endsWith("/api/dashboard"));
+  await page.goto("/");
+  const version = (await first).headers()["x-dashboard-version"];
+  expect(version).toBeTruthy();
+  const next = await page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/dashboard") &&
+      !!r.request().headers()["x-dashboard-version"],
+    { timeout: 40000 },
+  );
+  expect(await next.json()).toMatchObject({ delta: true });
 });
