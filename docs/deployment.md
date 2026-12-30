@@ -1,6 +1,6 @@
 # 운영 배포와 Claude 연결
 
-> 현재 운영 서버는 `i-0d478cc462d8b6f4e`(ARM64)다. [EC2 구성](../compose.ec2.yaml)과 [정기 백업·복구 안내](backup-operations.md)를 따른다. 2026년 12월 30일 기준 루트 디스크는 64GiB이고 메모리 한도는 PostgreSQL 512MiB, 작업자 448MiB, 웹 320MiB다. 아래 날짜별 기록은 작업 당시의 구성이다.
+> 현재 운영 서버는 `i-0d478cc462d8b6f4e`(ARM64)다. [EC2 구성](../compose.ec2.yaml)과 [정기 백업·복구 안내](backup-operations.md)를 따른다. 2026년 12월 30일 기준 루트 디스크는 64GiB이고 메모리 한도는 PostgreSQL 512MiB, 작업자 448MiB, 웹 576MiB(Node 힙 448MiB)다. 아래 날짜별 기록은 작업 당시의 구성이다.
 
 새 조직의 최초 소유자 설정과 기존 DB·GitHub 연결의 이전은 [운영 튜토리얼](operations-tutorial.md)을 따릅니다. 외부 PostgreSQL은 `compose.external-db.yaml`과 `deploy/external-db.env.example`을 사용합니다. 아래 `compose.production.yaml`은 서버 안의 DB를 함께 실행하는 구성입니다.
 
@@ -406,3 +406,11 @@ docker inspect --format '{{.Name}} restarts={{.RestartCount}}' "$(docker compose
 오후 2시 30분대(한국 시간)에 커밋 `3e0c394`의 ARM64 웹과 작업자를 `topics-20261230-3e0c394-arm64`로 함께 교체했다. 직전 릴리스는 `admissions-20261230-arm64`다. 실행 중인 동기화 작업이 없을 때 교체했고 DB 컨테이너는 재시작하지 않았다. 교체 전후 계정 9개, 워크스페이스 2개, 멤버십 13개, 레코드 5,998개가 일치했다.
 
 배포 전 DB 덤프와 설정은 운영 서버의 `/var/backups/cloud-pm-agent/topics-20261230-3e0c394-arm64/`에 있다. 되돌릴 때는 해당 폴더의 `.env.production`을 복원하고 웹과 작업자를 함께 다시 시작한다. 새 형식의 온톨로지 캐시는 [이전 버전으로 되돌릴 때](ontology.md#이전-버전으로-되돌릴-때)의 절차에 따라 삭제한다.
+
+## 2026년 12월 30일 웹 힙 메모리 부족 조치
+
+오후 2시 3분(한국 시간)에 웹이 Node 힙 한도 256MiB를 넘어 종료된 뒤 자동으로 재시작됐다. 대시보드는 15초마다, 대부분의 MCP 도구는 호출할 때마다 수집한 PR·이슈 약 3,000건의 본문 전체(약 9MB)를 읽었고, 여러 요청이 겹치면 한도를 넘었다. 링크 제안과 AI 분석은 파일 diff 전체(약 172MB)를 한 번에 읽었다.
+
+웹 컨테이너 한도를 320MiB에서 576MiB로, 힙을 256MiB에서 448MiB로 올렸다. 목록 조회는 본문과 diff를 DB에서 제외하고, 본문은 상세 조회와 선택한 항목에서만 읽는다. 링크 제안과 AI 분석은 프로젝트 저장소로 범위를 제한하고 diff는 분석할 항목만 하나씩 줄여 읽는다.
+
+운영과 비슷한 크기의 합성 데이터와 힙 256MiB로 비교했을 때, 대시보드 동시 요청 30건에서 이전 코드는 같은 오류로 종료됐고 변경 후 최대 힙 사용량은 약 138MiB였다. 응답 크기는 9.8MB에서 0.9MB로 줄었다.

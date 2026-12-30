@@ -165,23 +165,43 @@ export class Store {
   }
   async list<T>(
     kind: string,
-    options: { excludeGitHubFiles?: boolean } = {},
+    options: {
+      excludeGitHubFiles?: boolean;
+      excludeGitHubBody?: boolean;
+      repositories?: string[];
+    } = {},
   ): Promise<Stored<T>[]> {
+    // 큰 필드는 서버 메모리로 옮기기 전에 DB에서 제외한다.
+    const github = kind === "github";
+    const data =
+      "data" +
+      (github && options.excludeGitHubFiles ? " - 'files'" : "") +
+      (github && options.excludeGitHubBody ? " - 'body'" : "");
+    const scoped = github && options.repositories;
     const rows = await this.query<{
       data: T;
       revision: number;
       updated_at: Date | string;
     }>(
-      options.excludeGitHubFiles && kind === "github"
-        ? "SELECT data - 'files' AS data, revision, updated_at FROM records WHERE kind=$1 AND workspace_id=$2 AND NOT (data ? '_deleted') ORDER BY id"
-        : "SELECT data, revision, updated_at FROM records WHERE kind=$1 AND workspace_id=$2 AND NOT (data ? '_deleted') ORDER BY id",
-      [kind, this.recordWorkspace(kind)],
+      `SELECT ${data} AS data, revision, updated_at FROM records WHERE kind=$1 AND workspace_id=$2 AND NOT (data ? '_deleted')${scoped ? " AND lower(data->>'repository')=ANY($3::text[])" : ""} ORDER BY id`,
+      [
+        kind,
+        this.recordWorkspace(kind),
+        ...(scoped ? [scoped.map((name) => name.toLowerCase())] : []),
+      ],
     );
     return rows.map((r) => ({
       data: r.data,
       revision: r.revision,
       updatedAt: new Date(r.updated_at).toISOString(),
     }));
+  }
+  async githubBodies(ids: string[]) {
+    const rows = await this.query<{ id: string; body: string | null }>(
+      "SELECT id,data->>'body' AS body FROM records WHERE kind='github' AND workspace_id='main' AND id=ANY($1::text[]) AND NOT (data ? '_deleted')",
+      [ids],
+    );
+    return new Map(rows.map((row) => [row.id, row.body ?? ""]));
   }
   async get<T>(kind: string, id: string): Promise<Stored<T> | undefined> {
     const rows = await this.query<{

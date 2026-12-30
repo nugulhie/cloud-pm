@@ -37,7 +37,7 @@ import { validatePolicyDependencies } from "./policy-dependencies";
 import { changeHistory } from "./history";
 import { acquireSyncLease } from "../jobs/lease";
 import { SyncQueue } from "../jobs/queue";
-import { analyze, suggest } from "../ai/analysis";
+import { analysisLimits, analyze, suggest, trimFiles } from "../ai/analysis";
 import { configuredProvider, type AIProvider } from "../ai/provider";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -562,6 +562,14 @@ export class Service {
       throw new DomainError("개인 사용자 인증이 필요합니다.", 401);
     return new Workspaces(this.store, this.actor.userId).create(input);
   }
+  async githubBodies(ids: string[]) {
+    const allowed =
+      this.actor.repositories &&
+      new Set(this.actor.repositories.map((r) => r.toLowerCase()));
+    return this.store.githubBodies(
+      ids.filter((id) => !allowed || allowed.has(id.split("#")[0]!)),
+    );
+  }
   async githubItem(input: string) {
     const key = z
       .string()
@@ -696,7 +704,10 @@ export class Service {
       this.store.list<Project>("project"),
       this.store.list<Feature>("feature"),
       this.store.list<Task>("task"),
-      this.store.list<GitHubItem>("github", { excludeGitHubFiles: true }),
+      this.store.list<GitHubItem>("github", {
+        excludeGitHubFiles: true,
+        excludeGitHubBody: true,
+      }),
       this.store.list<SyncRun>("sync"),
       this.store.list<Link>("link"),
       this.store.list<{ name: string }>("repository"),
@@ -1467,6 +1478,7 @@ export class Service {
       throw new DomainError(
         "프로젝트 저장소에 속한 항목만 추가할 수 있습니다.",
       );
+    const bodies = await this.store.githubBodies(data.items);
     let created = 0,
       skipped = 0;
     for (const item of items as GitHubItem[]) {
@@ -1491,7 +1503,7 @@ export class Service {
         project: data.project,
         feature: data.feature,
         title: item.title,
-        description: item.body.slice(0, 8000),
+        description: (bodies.get(item.id) ?? "").slice(0, 8000),
         assignee: item.assignees[0] ?? item.author,
         status:
           item.kind === "pr" && item.state === "open" ? "in_review" : "backlog",
@@ -1506,7 +1518,10 @@ export class Service {
     const t = await this.store.get<Task>("task", taskId);
     if (!t) throw new DomainError("태스크가 없습니다.", 404);
     const project = await this.assertProject(t.data.project);
-    const items = await this.store.list<GitHubItem>("github");
+    const items = await this.store.list<GitHubItem>("github", {
+      excludeGitHubFiles: true,
+      repositories: project.data.repositories,
+    });
     const tokens = t.data.title
       .toLowerCase()
       .split(/\s+/)
@@ -1515,7 +1530,7 @@ export class Service {
     for (const { data: item } of items) {
       if (!project?.data.repositories.includes(item.repository)) continue;
       const matched = tokens.filter((v) =>
-        `${item.title} ${item.body}`.toLowerCase().includes(v),
+        `${item.title} ${item.body ?? ""}`.toLowerCase().includes(v),
       );
       if (!matched.length) continue;
       const key = `${taskId}:${item.id}`;
@@ -1564,9 +1579,18 @@ export class Service {
     const tasks = (await this.store.list<Task>("task"))
       .filter((t) => t.data.project === projectId)
       .map((t) => t.data);
-    const items = (await this.store.list<GitHubItem>("github"))
-      .filter((i) => project.data.repositories.includes(i.data.repository))
-      .map((i) => i.data);
+    const items = (
+      await this.store.list<GitHubItem>("github", {
+        excludeGitHubFiles: true,
+        repositories: project.data.repositories,
+      })
+    ).map((i) => i.data);
+    // diff는 분석할 항목만 하나씩 읽고 바로 줄여 한꺼번에 메모리에 올리지 않는다.
+    for (const item of items.slice(0, analysisLimits.items)) {
+      const files = (await this.store.get<GitHubItem>("github", item.id))?.data
+        .files;
+      if (files) item.files = trimFiles(files);
+    }
     const output = await analyze(
       provider ?? configuredProvider(),
       tasks,
@@ -1589,9 +1613,12 @@ export class Service {
     const task = await this.store.get<Task>("task", taskId);
     if (!task) throw new DomainError("태스크가 없습니다.", 404);
     const project = await this.assertProject(task.data.project);
-    const items = (await this.store.list<GitHubItem>("github"))
-      .filter((i) => project?.data.repositories.includes(i.data.repository))
-      .map((i) => i.data);
+    const items = (
+      await this.store.list<GitHubItem>("github", {
+        excludeGitHubFiles: true,
+        repositories: project.data.repositories,
+      })
+    ).map((i) => i.data);
     const candidates = await suggest(
       provider ?? configuredProvider(),
       task.data,

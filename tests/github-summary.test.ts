@@ -7,7 +7,7 @@ import { createMcpServer } from "../src/mcp/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-test("목록 SQL에서 diff를 제외하고 권한 있는 단일 상세와 MCP는 원본을 반환한다", async () => {
+test("목록 SQL에서 본문과 diff를 제외하고 권한 있는 단일 상세와 MCP는 원본을 반환한다", async () => {
   const store = new Store();
   const item: GitHubItem = {
     id: "org/repo#1",
@@ -45,7 +45,8 @@ test("목록 SQL에서 diff를 제외하고 권한 있는 단일 상세와 MCP�
     await store.save("github", item.id, item, "sync");
     const data = await service.dashboard();
     assert.equal(data.items[0]!.data.files, undefined);
-    assert.equal(data.items[0]!.data.body, "본문");
+    assert.equal(data.items[0]!.data.body, undefined);
+    assert.equal((await service.githubItem(item.id)).body, "본문");
     assert.ok(JSON.stringify(data.items).length < 2000);
     assert.equal(
       (await service.githubItem("ORG/REPO#1")).files?.[0]?.patch?.length,

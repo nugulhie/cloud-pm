@@ -56,12 +56,12 @@ services:
     image: cloud-pm-agent:web-${RELEASE:?Set RELEASE}
     environment:
       <<: *environment
-      NODE_OPTIONS: --max-old-space-size=256
+      NODE_OPTIONS: --max-old-space-size=448
       GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
       GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:3000:3000"
-    mem_limit: 320m
+    mem_limit: 576m
     volumes:
       - /var/lib/cloud-pm-ops:/run/cloud-pm-ops:ro
     depends_on:

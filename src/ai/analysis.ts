@@ -11,21 +11,33 @@ const schema = z.object({
   interpretations: z.array(statement).max(20),
   unknowns: z.array(z.string().max(1000)).max(20),
 });
+export const analysisLimits = { items: 50, files: 20, patch: 5000 };
+// 잘림 여부를 판단할 수 있도록 한도보다 하나 더 남긴다.
+export function trimFiles(files: NonNullable<GitHubItem["files"]>) {
+  return files.slice(0, analysisLimits.files + 1).map((f) => ({
+    ...f,
+    // slice는 원본 문자열을 계속 참조하므로 복사해 원본을 해제한다.
+    patch:
+      f.patch === undefined
+        ? undefined
+        : Buffer.from(f.patch.slice(0, analysisLimits.patch + 1)).toString(),
+  }));
+}
 export async function analyze(
   provider: AIProvider,
   tasks: Task[],
   items: GitHubItem[],
 ) {
   const selectedTasks = tasks.slice(0, 100),
-    selectedItems = items.slice(0, 50);
+    selectedItems = items.slice(0, analysisLimits.items);
   const input = {
     tasks: selectedTasks.map((t) => ({ ...t, yaml: undefined })),
     items: selectedItems.map((i) => ({
       ...i,
-      body: i.body.slice(0, 3000),
+      body: (i.body ?? "").slice(0, 3000),
       files: i.files
-        ?.slice(0, 20)
-        .map((f) => ({ ...f, patch: f.patch?.slice(0, 5000) })),
+        ?.slice(0, analysisLimits.files)
+        .map((f) => ({ ...f, patch: f.patch?.slice(0, analysisLimits.patch) })),
     })),
   };
   const output = schema.parse(
@@ -51,12 +63,12 @@ export async function analyze(
     },
     truncated:
       tasks.length > 100 ||
-      items.length > 50 ||
+      items.length > analysisLimits.items ||
       selectedItems.some(
         (i) =>
-          (i.files && i.files.length > 20) ||
-          i.body.length > 3000 ||
-          i.files?.some((f) => (f.patch?.length ?? 0) > 5000),
+          (i.files && i.files.length > analysisLimits.files) ||
+          (i.body?.length ?? 0) > 3000 ||
+          i.files?.some((f) => (f.patch?.length ?? 0) > analysisLimits.patch),
       ),
   };
 }
@@ -82,7 +94,7 @@ export async function suggest(
           items: candidates.map((i) => ({
             id: i.id,
             title: i.title,
-            body: i.body.slice(0, 2000),
+            body: (i.body ?? "").slice(0, 2000),
           })),
         },
       ),

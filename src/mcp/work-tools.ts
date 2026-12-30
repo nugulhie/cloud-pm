@@ -201,14 +201,17 @@ export function registerWorkTools(server: McpServer, service: Service) {
             a.data.id.localeCompare(b.data.id),
         );
       const selected = page(rows, offset, limit);
+      const bodies = await service.githubBodies(
+        selected.items.map((row) => row.data.id),
+      );
       return result({
         ...selected,
         items: selected.items.map((row) => {
-          const { body, ...metadata } = row.data;
+          const body = bodies.get(row.data.id) ?? "";
           return {
             ...row,
             data: {
-              ...metadata,
+              ...row.data,
               ...(includeBody ? { body } : { bodyPreview: body.slice(0, 300) }),
             },
           };

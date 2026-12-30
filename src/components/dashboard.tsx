@@ -3441,7 +3441,7 @@ export default function Dashboard() {
                 </button>
               </div>
               <section aria-label="PR·이슈 본문">
-                {bodyMode === "preview" ? (
+                {selected.body === undefined ? null : bodyMode === "preview" ? (
                   <MarkdownBody
                     body={selected.body}
                     repository={selected.repository}

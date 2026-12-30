@@ -70,7 +70,8 @@ export interface GitHubItem {
   number: number;
   kind: "pr" | "issue";
   title: string;
-  body: string;
+  // 목록 조회에서는 메모리 사용을 줄이기 위해 body와 files를 생략한다.
+  body?: string;
   author: string;
   assignees: string[];
   reviewers: string[];
