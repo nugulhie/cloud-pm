@@ -497,6 +497,14 @@ export default function KnowledgePanel({
             </>
           ) : link && link.status !== "ready" ? (
             "온톨로지 연결 또는 동기화 상태를 확인하세요."
+          ) : link ? (
+            <>
+              <strong>연결된 온톨로지 토픽에 등록된 {title}이 없습니다.</strong>
+              <span>
+                동기화는 정상입니다. 온톨로지에서 {title} 유형으로 공개한 문서만
+                가져오며, 일반 노트는 표시하지 않습니다.
+              </span>
+            </>
           ) : (
             `등록된 ${title}이 없습니다.`
           )}
