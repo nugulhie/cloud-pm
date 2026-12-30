@@ -202,6 +202,29 @@ export default function Dashboard() {
   const [peopleError, setPeopleError] = useState("");
   const peopleRequested = useRef(new Set<string>());
   // Opening a menu is a step in the browser's own history.
+  async function enterWorkspace(id: string) {
+    accountGeneration.current++;
+    workspaceRef.current = id;
+    setData(null);
+    setProject("");
+    setAuthor("");
+    setStatus("");
+    setSearch("");
+    setPlanningFilters({});
+    setRepo("");
+    setCheckedItems([]);
+    setHistory([]);
+    setJobs([]);
+    setAnalysis(null);
+    setEditing(null);
+    setDeleting(null);
+    setDeleteError("");
+    setSelected(null);
+    setModal(null);
+    openTab(tabs[0]!);
+    await load();
+    setNavigationOpen(false);
+  }
   function openTab(name: string) {
     setTab(name);
     setNavigationOpen(false);
@@ -230,6 +253,10 @@ export default function Dashboard() {
   const [activityKind, setActivityKind] = useState("");
   const [inviteToken, setInviteToken] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
+  const [manageUsers, setManageUsers] = useState(false);
+  useEffect(() => {
+    if (!profileOpen) setManageUsers(false);
+  }, [profileOpen]);
   const [boardDragging, setBoardDragging] = useState(false);
   const migratedWorkspaces = useRef(new Set<string>());
   const workspaceRef = useRef<string | null>(null);
@@ -460,6 +487,13 @@ export default function Dashboard() {
       (title ?? visibleControls()[0])?.focus();
     });
     const handleKey = (event: KeyboardEvent) => {
+      // 누른 버튼이 비활성화되거나 사라지면 포커스가 body로 빠지므로 문서에서 받는다.
+      const lostFocus = event.target === document.body;
+      if (
+        !dialog?.contains(event.target as Node) &&
+        !(lostFocus && !document.querySelector("dialog:modal"))
+      )
+        return;
       if (
         event.key === "Escape" &&
         dialog?.getAttribute("aria-busy") !== "true"
@@ -474,7 +508,10 @@ export default function Dashboard() {
         const controls = visibleControls(),
           first = controls[0],
           last = controls.at(-1);
-        if (event.shiftKey && document.activeElement === first) {
+        if (lostFocus) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
           event.preventDefault();
           last?.focus();
         } else if (!event.shiftKey && document.activeElement === last) {
@@ -483,10 +520,10 @@ export default function Dashboard() {
         }
       }
     };
-    dialog?.addEventListener("keydown", handleKey);
+    document.addEventListener("keydown", handleKey);
     return () => {
       cancelAnimationFrame(timer);
-      dialog?.removeEventListener("keydown", handleKey);
+      document.removeEventListener("keydown", handleKey);
       previous?.focus({ preventScroll: true });
     };
   }, [
@@ -1276,29 +1313,7 @@ export default function Dashboard() {
           <WorkspaceSwitcher
             enabled={!!data?.viewer.userId && !busy}
             currentId={data?.viewer.workspaceId ?? "main"}
-            onChanged={async (id) => {
-              accountGeneration.current++;
-              workspaceRef.current = id;
-              setData(null);
-              setProject("");
-              setAuthor("");
-              setStatus("");
-              setSearch("");
-              setPlanningFilters({});
-              setRepo("");
-              setCheckedItems([]);
-              setHistory([]);
-              setJobs([]);
-              setAnalysis(null);
-              setEditing(null);
-              setDeleting(null);
-              setDeleteError("");
-              setSelected(null);
-              setModal(null);
-              openTab(tabs[0]!);
-              await load();
-              setNavigationOpen(false);
-            }}
+            onChanged={enterWorkspace}
           />
           <nav aria-label="워크스페이스 메뉴">
             {[
@@ -1386,6 +1401,19 @@ export default function Dashboard() {
             <div className="header-actions">
               {data && (data.viewer.userId || data.mode === "demo") && (
                 <NotificationInbox
+                  accountId={
+                    !token && data.mode !== "demo"
+                      ? (data.viewer.userId ?? undefined)
+                      : undefined
+                  }
+                  onWorkspace={async (id, manage) => {
+                    if (id !== data.viewer.workspaceId)
+                      await enterWorkspace(id);
+                    if (manage) {
+                      setManageUsers(true);
+                      setProfileOpen(true);
+                    }
+                  }}
                   key={`${data.viewer.workspaceId}-${data.viewer.userId ?? "demo"}`}
                   api={api}
                   onOpen={(id, destination) => {
@@ -2804,6 +2832,7 @@ export default function Dashboard() {
                 </button>
               </div>
               <AccountPanel
+                startOnWorkspace={manageUsers}
                 inDialog
                 inviteToken={inviteToken}
                 workspaceId={

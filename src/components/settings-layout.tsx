@@ -3,7 +3,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 export default function SettingsLayout({
   sections,
+  initial,
 }: {
+  initial?: string;
   sections: {
     id: string;
     title: string;
@@ -11,7 +13,7 @@ export default function SettingsLayout({
     content: ReactNode;
   }[];
 }) {
-  const [active, setActive] = useState(sections[0]!.id);
+  const [active, setActive] = useState(initial ?? sections[0]!.id);
   const [narrow, setNarrow] = useState(false);
   const prefix = useId();
   const tabs = useRef<HTMLDivElement>(null);

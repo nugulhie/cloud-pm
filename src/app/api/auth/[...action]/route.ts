@@ -82,6 +82,10 @@ async function handle(request: Request, action: string) {
       return Response.json(await users.mcpStatus(request), {
         headers: { "Cache-Control": "no-store" },
       });
+    if (request.method === "GET" && action === "admissions/inbox")
+      return Response.json(await users.admissions(request, "inbox"), {
+        headers: { "Cache-Control": "private, no-store" },
+      });
     if (request.method === "GET" && action === "workspaces")
       return Response.json(await users.listWorkspaces(request));
     if (request.method === "GET" && action === "workspaces/available")
@@ -89,7 +93,9 @@ async function handle(request: Request, action: string) {
         headers: { "Cache-Control": "no-store" },
       });
     if (request.method === "GET" && action === "workspace")
-      return Response.json(await users.workspace(request));
+      return Response.json(await users.workspace(request), {
+        headers: { "Cache-Control": "private, no-store" },
+      });
     if (request.method === "GET" && action === "me") {
       const resolved = await users.resolve(request, false);
       return Response.json({
@@ -138,6 +144,11 @@ async function handle(request: Request, action: string) {
       return Response.json(await users.joinGitHubWorkspace(request, body));
     if (action === "workspaces/switch")
       return Response.json(await users.switchWorkspace(request, body));
+    if (action.startsWith("admissions/"))
+      return Response.json(
+        await users.admissions(request, action.slice(11), body),
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
     if (action === "invites/accept")
       return Response.json(await users.acceptInvite(request, body));
     if (action === "members/role")

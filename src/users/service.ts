@@ -1,3 +1,4 @@
+import { Admissions } from "../workspaces/admissions";
 import { GitHubRateLimitError } from "../github/rate-limit";
 import { resolveOAuthAccess } from "../mcp/oauth-access";
 import { connectionAddress } from "../mcp/connection";
@@ -339,7 +340,7 @@ export class Users {
     const userId = randomUUID();
     const rows = await this.store.query<User>(
       (data.inviteToken
-        ? `WITH invitation AS (UPDATE workspace_invites SET status='accepted' WHERE token_hash=$9 AND status='pending' AND expires_at>now() AND (expected_login IS NULL OR expected_login=$2) AND NOT EXISTS(SELECT 1 FROM app_users WHERE login=$2) RETURNING id) `
+        ? `WITH invitation AS (UPDATE workspace_invites SET status='accepted' WHERE token_hash=$9 AND status='pending' AND expires_at>now() AND NOT EXISTS(SELECT 1 FROM workspace_join_codes c WHERE c.workspace_id=workspace_invites.workspace_id) AND (expected_login IS NULL OR expected_login=$2) AND NOT EXISTS(SELECT 1 FROM app_users WHERE login=$2) RETURNING id) `
         : "") +
         `INSERT INTO app_users(id,login,display_name,password_hash,github_cipher,github_last4,repositories,role) ${data.inviteToken ? "SELECT $1,$2,$3,$4,$5,$6,$7::jsonb,$8 FROM invitation" : "VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)"} ON CONFLICT(login) DO NOTHING RETURNING *`,
       [
@@ -696,6 +697,12 @@ export class Users {
       viewerId: access.viewerId,
       role: access.role,
       ownerId: access.ownerId,
+      admissions:
+        access.admin && access.workspaceId !== "main"
+          ? await new Admissions(this.store, access.user.id).panel(
+              access.workspaceId,
+            )
+          : null,
       members: members.map((m) => ({ ...m, owner: m.id === access.ownerId })),
       invites,
     };
@@ -776,7 +783,7 @@ export class Users {
         name: string;
         description: string;
       }>(
-        "SELECT w.id,w.name,w.description FROM workspace_settings w WHERE w.github_org_join=true AND NOT EXISTS(SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.user_id=$1) AND NOT EXISTS(SELECT 1 FROM records r WHERE r.workspace_id=w.id AND r.kind='membership' AND r.id=$1 AND r.data->>'state'='removed') ORDER BY w.name,w.id",
+        "SELECT w.id,w.name,w.description FROM workspace_settings w WHERE w.github_org_join=true AND NOT EXISTS(SELECT 1 FROM workspace_join_codes c WHERE c.workspace_id=w.id) AND NOT EXISTS(SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.user_id=$1) AND NOT EXISTS(SELECT 1 FROM records r WHERE r.workspace_id=w.id AND r.kind='membership' AND r.id=$1 AND r.data->>'state'='removed') ORDER BY w.name,w.id",
         [user.id],
       ),
     };
@@ -796,7 +803,16 @@ export class Users {
       const removed = await store
         .forWorkspace(id)
         .get<{ state: string }>("membership", user.id);
-      if (!target?.github_org_join || removed?.data.state === "removed")
+      if (
+        !target?.github_org_join ||
+        removed?.data.state === "removed" ||
+        (
+          await store.query(
+            "SELECT 1 FROM workspace_join_codes WHERE workspace_id=$1",
+            [id],
+          )
+        ).length
+      )
         throw new DomainError("참여 가능한 워크스페이스가 아닙니다.", 403);
       await store.query(
         "INSERT INTO workspace_members(workspace_id,user_id,role) VALUES($1,$2,'member') ON CONFLICT DO NOTHING",
@@ -804,6 +820,25 @@ export class Users {
       );
     });
     return this.switchWorkspace(request, { id });
+  }
+  async admissions(request: Request, action: string, body?: unknown) {
+    this.requireSession(request);
+    const { user, actor } = await this.resolve(request, false, false);
+    if (!user) throw new DomainError("로그인이 필요합니다.", 401);
+    const service = new Admissions(this.store, user.id);
+    if (action === "inbox")
+      return {
+        viewerId: user.id,
+        invitations: await service.inbox(),
+        reviews: await service.awaitingReview(),
+      };
+    if (action === "apply") return service.byCode(body);
+    if (action === "respond") return service.respond(body);
+    const id = actor.workspaceId ?? "main";
+    if (action === "code") return service.code(id, body);
+    if (action === "invite") return service.invite(id, body);
+    if (action === "review") return service.review(id, body);
+    throw new DomainError("지원하지 않는 참여 요청입니다.", 404);
   }
   async createInvite(request: Request, input: unknown) {
     const access = await this.workspaceAdmin(request);
@@ -821,17 +856,37 @@ export class Users {
       .parse(input);
     const token = `pminv_${randomBytes(32).toString("base64url")}`;
     const id = randomUUID();
-    await this.store.query(
-      "INSERT INTO workspace_invites(id,token_hash,created_by,expected_login,expires_at,workspace_id,member_role) VALUES($1,$2,$3,$4,now()+interval '7 days',$5,$6)",
-      [
-        id,
-        tokenHash(token),
-        access.user.id,
-        login?.toLowerCase() ?? null,
+    await this.store.transaction(async (store) => {
+      await store.query(
+        "SELECT id FROM workspace_settings WHERE id=$1 FOR UPDATE",
+        [access.workspaceId],
+      );
+      const { role: current } = await new Workspaces(store, access.user.id).get(
         access.workspaceId,
-        role,
-      ],
-    );
+      );
+      if (!["owner", "admin"].includes(current))
+        throw new DomainError("관리자만 초대할 수 있습니다.", 403);
+      if (
+        (
+          await store.query(
+            "SELECT 1 FROM workspace_join_codes WHERE workspace_id=$1",
+            [access.workspaceId],
+          )
+        ).length
+      )
+        throw new DomainError("참여 코드 또는 개인 초대를 사용하세요.", 409);
+      await store.query(
+        "INSERT INTO workspace_invites(id,token_hash,created_by,expected_login,expires_at,workspace_id,member_role) VALUES($1,$2,$3,$4,now()+interval '7 days',$5,$6)",
+        [
+          id,
+          tokenHash(token),
+          access.user.id,
+          login?.toLowerCase() ?? null,
+          access.workspaceId,
+          role,
+        ],
+      );
+    });
     const url = new URL(process.env.APP_URL ?? request.url);
     url.pathname = "/";
     url.search = "";
@@ -900,7 +955,7 @@ export class Users {
       .object({ token: z.string().min(20).max(200) })
       .parse(input);
     const rows = await this.store.query<{ workspace_id: string }>(
-      "WITH accepted AS (UPDATE workspace_invites SET status='accepted',accepted_by=$2 WHERE token_hash=$1 AND (expected_login IS NULL OR expected_login=$3) AND ((status='pending' AND expires_at>now()) OR (status='accepted' AND accepted_by=$2)) RETURNING workspace_id,member_role),joined AS (INSERT INTO workspace_members(workspace_id,user_id,role) SELECT workspace_id,$2,member_role FROM accepted ON CONFLICT DO NOTHING) SELECT workspace_id FROM accepted",
+      "WITH accepted AS (UPDATE workspace_invites SET status='accepted',accepted_by=$2 WHERE token_hash=$1 AND NOT EXISTS(SELECT 1 FROM workspace_join_codes c WHERE c.workspace_id=workspace_invites.workspace_id) AND (expected_login IS NULL OR expected_login=$3) AND ((status='pending' AND expires_at>now()) OR (status='accepted' AND accepted_by=$2)) RETURNING workspace_id,member_role),joined AS (INSERT INTO workspace_members(workspace_id,user_id,role) SELECT workspace_id,$2,member_role FROM accepted ON CONFLICT DO NOTHING) SELECT workspace_id FROM accepted",
       [tokenHash(token), resolved.user.id, resolved.user.login],
     );
     if (!rows[0])

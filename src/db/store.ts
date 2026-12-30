@@ -47,6 +47,19 @@ ALTER TABLE workspace_settings ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ N
 CREATE TABLE IF NOT EXISTS workspace_members (workspace_id TEXT NOT NULL REFERENCES workspace_settings(id),user_id TEXT NOT NULL REFERENCES app_users(id),role TEXT NOT NULL DEFAULT 'member',created_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(workspace_id,user_id));
 ALTER TABLE workspace_invites ADD COLUMN IF NOT EXISTS member_role TEXT NOT NULL DEFAULT 'member';
 ALTER TABLE workspace_invites ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'main';
+CREATE TABLE IF NOT EXISTS workspace_join_codes (
+ workspace_id TEXT PRIMARY KEY REFERENCES workspace_settings(id) ON DELETE CASCADE,
+ code_hash TEXT UNIQUE NOT NULL, code_cipher TEXT NOT NULL,
+ created_by TEXT NOT NULL REFERENCES app_users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS workspace_admissions (
+ id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspace_settings(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+ invited_by TEXT REFERENCES app_users(id), status TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), requested_at TIMESTAMPTZ,
+ decided_by TEXT REFERENCES app_users(id), decided_at TIMESTAMPTZ, seen_at TIMESTAMPTZ);
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_admission_open ON workspace_admissions(workspace_id,user_id)
+ WHERE status IN ('invited','requested');
+CREATE INDEX IF NOT EXISTS workspace_admission_inbox ON workspace_admissions(user_id,status);
 ALTER TABLE app_sessions ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'main';
 ALTER TABLE app_users ADD COLUMN IF NOT EXISTS api_workspace_id TEXT NOT NULL DEFAULT 'main';
 CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY);

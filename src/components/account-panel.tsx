@@ -13,11 +13,13 @@ type Profile = Awaited<ReturnType<Users["profile"]>>;
 export default function AccountPanel({
   onChanged,
   inDialog = false,
+  startOnWorkspace = false,
   inviteToken = "",
   workspaceId = "main",
 }: {
   onChanged: (workspaceId?: string | null) => void;
   inDialog?: boolean;
+  startOnWorkspace?: boolean;
   inviteToken?: string;
   workspaceId?: string;
 }) {
@@ -286,6 +288,7 @@ export default function AccountPanel({
               </button>
             </div>
             <SettingsLayout
+              initial={startOnWorkspace ? "workspace" : undefined}
               sections={[
                 {
                   id: "profile",

@@ -129,6 +129,10 @@ export class Workspaces {
           [data.userId, workspaceId],
         );
         await store.query(
+          "UPDATE workspace_admissions SET status='revoked',decided_by=$3,decided_at=now() WHERE workspace_id=$1 AND ((user_id=$2 AND status IN ('invited','requested','approved')) OR (invited_by=$2 AND status='invited'))",
+          [workspaceId, data.userId, this.userId],
+        );
+        await store.query(
           "UPDATE workspace_invites SET status='revoked' WHERE workspace_id=$1 AND (((accepted_by=$2 OR expected_login=$3) AND status IN ('accepted','pending')) OR (created_by=$2 AND status='pending'))",
           [workspaceId, data.userId, target.login],
         );

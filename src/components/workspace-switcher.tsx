@@ -16,6 +16,7 @@ export default function WorkspaceSwitcher({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const [codeNotice, setCodeNotice] = useState("");
   const [available, setAvailable] = useState<
       { id: string; name: string; description: string }[] | null
     >(null),
@@ -143,6 +144,52 @@ export default function WorkspaceSwitcher({
             </button>
           ))}
         </div>
+        <form
+          className="workspace-org-join join-code-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            setBusy(true);
+            setCodeNotice("");
+            try {
+              const result = await call("admissions/apply", {
+                code: new FormData(form).get("code"),
+              });
+              form.reset();
+              setCodeNotice(
+                result.name +
+                  " 참여 신청을 보냈습니다. 승인 결과는 알림함에서 확인하세요.",
+              );
+              window.dispatchEvent(new Event("pm-admissions"));
+            } catch (err) {
+              setCodeNotice((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            참여 코드
+            <input
+              type="text"
+              required
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              name="code"
+              maxLength={24}
+              placeholder="XXXX-XXXX-XXXX"
+              disabled={busy}
+            />
+          </label>
+          <button className="button" disabled={busy} type="submit">
+            참여 신청
+          </button>
+          <p className="section-description" role="status">
+            {codeNotice ||
+              "관리자가 승인하면 워크스페이스에 참여할 수 있습니다."}
+          </p>
+        </form>
         <section className="workspace-org-join">
           <h3>조직 워크스페이스 참여</h3>
           <button

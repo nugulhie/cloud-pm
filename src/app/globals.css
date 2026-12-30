@@ -6418,3 +6418,158 @@ main > header {
     flex-wrap: wrap;
   }
 }
+
+/* 워크스페이스 참여 및 멤버 관리 */
+.people {
+  margin-block: 16px;
+}
+.people-views,
+.people-code,
+.people-row,
+.people-filter,
+.join-code-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.people-views {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+  gap: 12px;
+}
+.people-views button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 4px;
+  font-size: var(--text-body);
+  font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+.people-views button[aria-pressed="true"] {
+  color: var(--brand-strong);
+  border-color: currentColor;
+}
+.people-views span {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.people h4 {
+  font-size: var(--text-body);
+  margin: 20px 0 8px;
+}
+.people-filter input {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.people-filter select,
+.people-row select {
+  width: auto;
+}
+.people-empty {
+  padding: 16px 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+.people-code code {
+  font-family: ui-monospace, monospace;
+  font-size: 16px;
+  user-select: all;
+  background: var(--soft);
+  padding: 8px;
+  border-radius: var(--radius-md);
+}
+.people form.people-row {
+  flex-direction: row;
+}
+.people-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.people-row > span,
+.people-row > label {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.people-row small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.people .people-row label,
+.people-choices label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font-size: var(--text-body);
+}
+.people-choices {
+  max-height: 280px;
+  overflow: auto;
+}
+.people-choices label {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+.people-choices label:has(:checked),
+.people-choices label:hover {
+  background: var(--soft);
+}
+.people input[type="checkbox"] {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  accent-color: var(--brand-strong);
+  margin: 0;
+}
+.admission-inbox {
+  margin-block: 12px;
+}
+.workspace-dialog .join-code-form {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: row;
+}
+.join-code-form label {
+  flex: 1 1 190px;
+  min-width: 0;
+}
+.join-code-form input {
+  text-transform: uppercase;
+  font-family: ui-monospace, monospace;
+}
+.join-code-form p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.people .member-list li {
+  font-size: var(--text-body);
+}
+.people .member-list li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .people-views {
+    gap: 8px;
+  }
+  .people-row > span {
+    flex-basis: 100%;
+  }
+  .people-row button,
+  .people-views button,
+  .people-choices label,
+  .join-code-form button {
+    min-height: 44px;
+  }
+}
