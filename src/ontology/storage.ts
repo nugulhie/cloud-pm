@@ -9,12 +9,21 @@ import {
 import type { KnowledgeEntry } from "../core/knowledge-model";
 import { configuredOntology, type OntologyError } from "./client";
 import type { CreatePayload } from "./contract";
-import type { Snapshot, SourceDocument } from "./snapshot";
+import {
+  mergeTopics,
+  type MergedSnapshot,
+  type Snapshot,
+  type SourceDocument,
+  type StoredSnapshot,
+} from "./snapshot";
 
+export type LinkedTopic = { topicId: string; title?: string };
 export type Connection = {
   id: string;
+  // 첫 번째 토픽. 단일 연결만 저장하던 기존 자료와 조회 조건을 함께 지원한다.
   topicId: string | null;
   title?: string;
+  topics?: LinkedTopic[];
   pending?: CreatePayload;
   conflict?: boolean;
   externalTopicKey?: string;
@@ -27,8 +36,12 @@ export type Cache = {
   status: "pending" | "ready" | OntologyError["code"];
   checked_at: Date | string | null;
   retry_at: Date | string | null;
-  snapshot: Snapshot | null;
+  snapshot: MergedSnapshot | null;
 };
+export function linkedTopics(link: Connection | undefined): LinkedTopic[] {
+  if (!link?.topicId) return [];
+  return link.topics ?? [{ topicId: link.topicId, title: link.title }];
+}
 export const pollingInterval = 60000;
 export const linkKind = "ontology-link";
 export const mappingKind = "ontology-mapping";
@@ -95,10 +108,25 @@ export function checkRevision(
 }
 export async function caches(store: Store, projects: string[]) {
   if (!projects.length) return [];
-  return store.query<Cache>(
-    "SELECT c.* FROM ontology_cache c JOIN records l ON l.workspace_id=c.workspace_id AND l.kind='ontology-link' AND l.id=c.project_id AND l.revision=c.connection_revision WHERE c.workspace_id=$1 AND c.project_id=ANY($2::text[]) AND l.data->>'topicId' IS NOT NULL",
+  const rows = await store.query<
+    Omit<Cache, "snapshot"> & {
+      topic_id: string;
+      snapshot: StoredSnapshot | Snapshot | null;
+    }
+  >(
+    "SELECT c.*,l.data->>'topicId' AS topic_id FROM ontology_cache c JOIN records l ON l.workspace_id=c.workspace_id AND l.kind='ontology-link' AND l.id=c.project_id AND l.revision=c.connection_revision WHERE c.workspace_id=$1 AND c.project_id=ANY($2::text[]) AND l.data->>'topicId' IS NOT NULL",
     [store.workspaceId, projects],
   );
+  return rows.map(({ topic_id: topicId, snapshot, ...row }): Cache => ({
+    ...row,
+    snapshot:
+      snapshot &&
+      mergeTopics(
+        "topics" in snapshot
+          ? snapshot
+          : { topics: [{ topicId, ...snapshot }] },
+      ),
+  }));
 }
 export function cacheState(cache: Cache | undefined, fingerprint?: string) {
   if (!fingerprint) return "disabled";
@@ -193,6 +221,7 @@ export async function knowledgeView(
   const links = await linkedProjects(store);
   const visible = member ? links.filter((id) => projectIds.includes(id)) : [];
   const active = client ? await caches(store, visible) : [];
+  const linkRows = visible.length ? await store.list<Connection>(linkKind) : [];
   const connections = visible.map((project) => {
     const cache = active.find((c) => c.project_id === project);
     const snapshot = cachedSnapshot(cache, client?.fingerprint);
@@ -202,6 +231,21 @@ export async function knowledgeView(
       project,
       status: cacheState(cache, client?.fingerprint),
       revision: snapshot?.revision ?? null,
+      topics: snapshot
+        ? linkedTopics(
+            linkRows.find((l) => l.data.id === project)?.data,
+          ).flatMap((t) => {
+            const source = snapshot.topics.find((s) => s.topicId === t.topicId);
+            return source && !source.missing
+              ? [
+                  {
+                    title: t.title ?? "",
+                    docIds: source.documents.map((d) => d.docId),
+                  },
+                ]
+              : [];
+          })
+        : [],
       checkedAt: cache?.checked_at
         ? new Date(cache.checked_at).toISOString()
         : null,

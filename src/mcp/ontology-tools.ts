@@ -52,7 +52,7 @@ export function registerOntologyTools(server: McpServer, service: Service) {
     "link_ontology_topic",
     {
       description:
-        "기존 온톨로지 프로젝트 연결. get_project_configuration의 connection.revision 필요. 교체는 관리자 전용. 연결 후 sync_ontology 실행.",
+        "기존 온톨로지 프로젝트를 연결에 추가한다. 프로젝트마다 10개까지 연결하며 기존 연결은 유지된다. get_project_configuration의 connection.revision 필요. 두 번째부터는 관리자 전용. 연결 후 sync_ontology 실행.",
       inputSchema: api.linkInput,
     },
     async (input) => run("link", input),
@@ -80,8 +80,8 @@ export function registerOntologyTools(server: McpServer, service: Service) {
     "unlink_ontology_topic",
     {
       description:
-        "프로젝트 연결 또는 생성 대기를 해제한다. 온톨로지 원본과 PRD 참조는 보존된다.",
-      inputSchema: api.connectionInput,
+        "topicId를 지정하면 해당 토픽 하나만, 생략하면 모든 연결과 생성 대기를 해제한다. 일부만 해제했으면 sync_ontology를 실행한다. 온톨로지 원본과 PRD 참조는 보존된다.",
+      inputSchema: api.unlinkInput,
     },
     async (input) => run("unlink", input),
   );

@@ -199,11 +199,12 @@ test("직원과 모든 저장소 권한을 확인하고 서버 UUID를 YAML, 태
       topicId: uuid(8),
     }),
   );
-  await call("link", { topicId: uuid(8), revision: 1 });
+  await call("unlink", { revision: 1 });
+  await call("link", { topicId: uuid(8), revision: 2 });
   assert.equal((await viewer.dashboard()).knowledge.length, 0);
   await call("sync");
   await assert.rejects(service.getKnowledgeImpact({ id: base }), code(404));
-  await call("unlink", { revision: 2 });
+  await call("unlink", { revision: 3 });
   assert.equal((await config()).topicId, null);
   assert.equal((await viewer.dashboard()).knowledge.length, 0);
   assert.ok(!JSON.stringify(await config()).includes("synthetic-ontology"));
@@ -478,6 +479,159 @@ test("공유 정책은 모든 참조 프로젝트 검증 후에만 잠그고 ID�
   );
   assert.deepEqual(preserved?.data.policyIds, ["legacy"]);
   assert.deepEqual(await store.get("knowledge", "legacy"), saved);
+});
+
+test("여러 토픽의 문서를 합치고 추가·일부 해제·한 토픽의 비공개에도 나머지 정책을 유지한다", async (t) => {
+  const { store, service, call, state, config, add } = await setup(t);
+  await call("link", { topicId: uuid(8), revision: 0 });
+  await call("sync");
+  assert.equal((await service.dashboard()).knowledge.length, 2);
+  await service.saveRequirement({
+    id: "r",
+    project,
+    featureName: "예약",
+    policyIds: [fee],
+  });
+  const member = new Service(store, { ...actor, workspaceRole: "member" });
+  await assert.rejects(
+    member.ontology("link", { ...link, revision: 1 }),
+    code(403),
+  );
+  const added = await call("link", { ...link, revision: 1 });
+  assert.deepEqual(added.topicIds, [uuid(8), topicId]);
+  assert.equal(added.revision, 2);
+  assert.equal((await call("link", { ...link, revision: 2 })).revision, 2);
+  assert.equal((await config()).availability, "pending");
+  assert.equal((await service.dashboard()).knowledge.length, 0);
+  await call("sync");
+
+  // 두 토픽에 모두 있는 문서는 하나로 보이고 의존관계는 합쳐진다.
+  const rows = (await service.dashboard()).knowledge;
+  assert.deepEqual(rows.map((r) => r.data.id).sort(), [term, base, fee].sort());
+  assert.deepEqual(rows.find((r) => r.data.id === fee)?.data.dependsOn, [base]);
+  assert.deepEqual(
+    (await config()).topics.map((x) => [
+      x.topicId,
+      x.availability,
+      x.documentCount,
+    ]),
+    [
+      [uuid(8), "ready", 2],
+      [topicId, "ready", 3],
+    ],
+  );
+  const reviews = async () =>
+    (await store.list<{ sourceId: string }>("change-review")).filter(
+      (r) => r.data.sourceId === base,
+    ).length;
+  assert.equal(await reviews(), 0);
+  const search = await call("search", { type: "policy", query: "취소" });
+  assert.deepEqual(
+    search.results.map((r: { id: string }) => r.id).sort(),
+    [base, fee].sort(),
+  );
+  assert.equal(
+    (await call("search", { type: "policy", query: "취소", topK: 1 })).results
+      .length,
+    1,
+  );
+  for (const [repository, topicIds] of [
+    ["org/web", [topicId, uuid(8)]],
+    ["org/api", [topicId]],
+  ] as const) {
+    const source = {
+      repository,
+      branch: "main",
+      commitSha: "a".repeat(40),
+      path: ".cloud-pm/project.yaml",
+    };
+    const definition = {
+      version: 1,
+      workspace: "main",
+      project,
+      tasks: [],
+      ontology: { topicIds },
+    };
+    await store.save(
+      "completion-config",
+      repository,
+      { ...source, project: { source, definition }, tasks: [], errors: [] },
+      "index",
+    );
+  }
+  assert.deepEqual(
+    (await config()).repositories.map((r) => r.status),
+    ["match", "mismatch"],
+  );
+  await state({ rev: 3 });
+  await call("sync");
+  assert.equal(await reviews(), 1);
+  assert.equal((await call("sync")).changed, false);
+
+  // 한 토픽이 비공개가 되면 그 토픽에만 있는 정책을 숨긴다. 다른 프로젝트의 같은 토픽도 즉시 숨긴다.
+  await add("shared", ["org/mobile"]);
+  await service.ontology("link", { project: "shared", topicId, revision: 0 });
+  await service.ontology("sync", { project: "shared" });
+  await state({ hiddenTopics: [topicId] });
+  const partial = await call("sync");
+  assert.equal(partial.count, 2);
+  assert.deepEqual(
+    (await config()).topics.map((x) => x.availability),
+    ["ready", "missing"],
+  );
+  assert.deepEqual(
+    (await service.dashboard()).knowledge.map((r) => r.data.id).sort(),
+    [term, fee].sort(),
+  );
+  assert.equal(
+    (await service.getProjectConfiguration({ project: "shared" })).connection
+      .availability,
+    "missing",
+  );
+  assert.equal(
+    (await call("search", { type: "policy", query: "취소" })).results.length,
+    1,
+  );
+  assert.equal((await call("sync")).changed, false);
+  await state({ hiddenTopics: [] });
+  assert.equal((await call("sync")).count, 3);
+
+  await state({ hiddenTopics: [topicId, uuid(8)] });
+  await assert.rejects(call("sync"), code(404));
+  assert.equal((await service.dashboard()).knowledge.length, 0);
+  await state({ hiddenTopics: [] });
+  await call("sync");
+  await assert.rejects(
+    call("unlink", { topicId: uuid(9), revision: 2 }),
+    code(409),
+  );
+  const removed = await call("unlink", { topicId: uuid(8), revision: 2 });
+  assert.deepEqual(removed.topicIds, [topicId]);
+  await call("sync");
+  assert.equal((await service.dashboard()).knowledge.length, 3);
+  const last = await call("unlink", { topicId, revision: 3 });
+  assert.equal(last.topicId, null);
+  assert.equal((await caches(store, [project])).length, 0);
+});
+
+test("토픽 하나만 저장한 기존 연결과 캐시를 그대로 읽고 두 번째 토픽을 추가한다", async (t) => {
+  const { store, sync, call, config, service } = await setup(t);
+  await sync();
+  await store.query(
+    "UPDATE records SET data=data-'topics' WHERE kind='ontology-link'",
+  );
+  await store.query(
+    "UPDATE ontology_cache SET snapshot=jsonb_build_object('revision',snapshot#>'{topics,0,revision}','documents',snapshot#>'{topics,0,documents}')",
+  );
+  assert.equal((await service.dashboard()).knowledge.length, 3);
+  assert.deepEqual(
+    (await config()).topics.map((x) => [x.topicId, x.title, x.documentCount]),
+    [[topicId, "예약 플랫폼", 3]],
+  );
+  assert.equal((await call("sync")).changed, false);
+  const added = await call("link", { topicId: uuid(8), revision: 1 });
+  assert.deepEqual(added.topicIds, [topicId, uuid(8)]);
+  assert.equal((await call("sync")).count, 3);
 });
 
 test("작업자, 동일 UUID 공유, 프로젝트 간 격리 및 서비스 권한과 호출 한도를 검증한다", async (t) => {

@@ -3,6 +3,7 @@ import {
   cacheState,
   caches,
   connection,
+  linkedTopics,
   manager,
   staff,
 } from "../ontology/storage";
@@ -14,6 +15,7 @@ import {
   configurationMatchesTask,
   configurationDuplicates,
   configurationKey,
+  declaredTopics,
   projectConfigurationPath,
   type RepositoryConfiguration,
 } from "../configuration/project";
@@ -46,11 +48,11 @@ export async function readProjectConfiguration(
   const invalid = linked.some((row) =>
     row.data.errors.some((e) => e.path === projectConfigurationPath),
   );
-  const topics = new Set(
-    declarations
-      .map((d) => d.definition.ontology?.topicId)
-      .filter((v) => v !== undefined),
-  );
+  const topicKey = (ids: string[]) => [...ids].sort().join();
+  const declared = declarations
+    .map((d) => declaredTopics(d.definition))
+    .filter((ids) => ids.length);
+  const topics = new Set(declared.map(topicKey));
   const status = invalid
     ? "invalid"
     : topics.size > 1
@@ -58,7 +60,7 @@ export async function readProjectConfiguration(
       : declarations.length
         ? "configured"
         : "unconfigured";
-  const topicId = status === "configured" ? [...topics][0] : undefined;
+  const topicIds = status === "configured" ? (declared[0] ?? []) : [];
   const all = indexes.flatMap((row) => [
     ...row.data.tasks.map((c) => c.definition),
     ...(row.data.conflicts ?? []),
@@ -89,7 +91,9 @@ export async function readProjectConfiguration(
     : [];
   const member = staff(actor);
   const link = member ? await connection(store, project.id) : undefined;
-  const serverId = link?.data.topicId;
+  const serverTopics = linkedTopics(link?.data);
+  const serverIds = serverTopics.map((t) => t.topicId);
+  const serverId = serverIds[0];
   const client = member ? configuredOntology() : null;
   const [cache] = serverId ? await caches(store, [project.id]) : [];
   const availability = cacheState(cache, client?.fingerprint);
@@ -102,25 +106,29 @@ export async function readProjectConfiguration(
     const source = linked.find(
       (r) => r.data.repository.toLowerCase() === repository,
     )?.data;
-    const yamlTopicId =
-      declarations.find((d) => d.source.repository.toLowerCase() === repository)
-        ?.definition.ontology?.topicId ?? null;
+    const declaration = declarations.find(
+      (d) => d.source.repository.toLowerCase() === repository,
+    );
+    const yamlTopicIds = declaration
+      ? declaredTopics(declaration.definition)
+      : [];
     const problem = source?.errors.some(
       (e) => e.path === projectConfigurationPath,
     );
     return {
       repository,
-      yamlTopicId,
+      yamlTopicId: yamlTopicIds[0] ?? null,
+      yamlTopicIds,
       commitSha: source?.commitSha ?? null,
       status: problem
         ? "invalid"
         : !source
           ? "unindexed"
-          : !yamlTopicId
+          : !yamlTopicIds.length
             ? "missing"
             : !serverId
               ? "unlinked"
-              : serverId === yamlTopicId
+              : topicKey(serverIds) === topicKey(yamlTopicIds)
                 ? "match"
                 : "mismatch",
     };
@@ -140,7 +148,8 @@ export async function readProjectConfiguration(
       sources: declarations.map((d) => ({
         ...d.source,
         indexedAt: d.indexedAt,
-        ontologyTopicId: d.definition.ontology?.topicId ?? null,
+        ontologyTopicId: declaredTopics(d.definition)[0] ?? null,
+        ontologyTopicIds: declaredTopics(d.definition),
       })),
       errors: linked.flatMap((row) =>
         row.data.errors
@@ -153,6 +162,18 @@ export async function readProjectConfiguration(
       revision: link?.revision ?? 0,
       topicId: serverId ?? null,
       title: active ? (link?.data.title ?? null) : null,
+      topics: serverTopics.map((t) => {
+        const source = active
+          ? cache?.snapshot?.topics.find((s) => s.topicId === t.topicId)
+          : undefined;
+        const visible = source && !source.missing;
+        return {
+          topicId: t.topicId,
+          title: visible ? (t.title ?? null) : null,
+          availability: source?.missing ? "missing" : availability,
+          documentCount: visible ? source.documents.length : null,
+        };
+      }),
       pending: !!pending,
       conflict: !!link?.data.conflict,
       canConfigure:
@@ -173,9 +194,19 @@ export async function readProjectConfiguration(
       repositories: checks,
     },
     ontology: serverId
-      ? { topicId: serverId, source: "server", availability }
-      : topicId
-        ? { topicId, source: "ontology", availability: "not_checked" }
+      ? {
+          topicId: serverId,
+          topicIds: serverIds,
+          source: "server",
+          availability,
+        }
+      : topicIds.length
+        ? {
+            topicId: topicIds[0]!,
+            topicIds,
+            source: "ontology",
+            availability: "not_checked",
+          }
         : null,
   };
 }

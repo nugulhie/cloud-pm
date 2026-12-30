@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   changed,
   malformed,
@@ -12,6 +13,9 @@ export type SourceDocument = DocumentMeta & {
   revision: number;
 };
 export type Snapshot = { revision: string; documents: SourceDocument[] };
+export type TopicSnapshot = Snapshot & { topicId: string; missing?: true };
+export type StoredSnapshot = { topics: TopicSnapshot[] };
+export type MergedSnapshot = Snapshot & StoredSnapshot;
 
 async function pages<T>(
   revision: string,
@@ -63,6 +67,45 @@ function checkGraph(docs: Map<string, SourceDocument>) {
       remaining.set(parent, n);
     }
   if (ready.length !== docs.size) malformed();
+}
+
+// 여러 토픽에 속한 문서는 한 번만 보여 준다. 수집 시점이 달라 버전이 다르면 최신 문서를 쓰고 의존관계는 합친다.
+export function mergeTopics({ topics }: StoredSnapshot): MergedSnapshot {
+  const docs = new Map<string, SourceDocument>();
+  for (const doc of topics.flatMap((t) => t.documents)) {
+    const other = docs.get(doc.docId);
+    if (!other) {
+      docs.set(doc.docId, { ...doc, dependsOn: [...doc.dependsOn] });
+      continue;
+    }
+    const latest =
+      Date.parse(doc.documentUpdatedAt) > Date.parse(other.documentUpdatedAt)
+        ? doc
+        : other;
+    docs.set(doc.docId, {
+      ...latest,
+      dependsOn: [...new Set([...other.dependsOn, ...doc.dependsOn])].sort(),
+      revision: doc.revision + other.revision,
+    });
+  }
+  return {
+    topics,
+    documents: [...docs.values()],
+    revision:
+      topics.length === 1
+        ? topics[0]!.revision
+        : "topics:" +
+          createHash("sha256")
+            .update(
+              JSON.stringify(
+                topics.map((t) => [t.topicId, t.missing ? null : t.revision]),
+              ),
+            )
+            .digest("hex"),
+  };
+}
+export function checkMerged(snapshot: MergedSnapshot) {
+  checkGraph(new Map(snapshot.documents.map((d) => [d.docId, d])));
 }
 
 function sameBusinessVersion(a: SourceDocument, b: SourceDocument) {

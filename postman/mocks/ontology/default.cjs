@@ -12,6 +12,7 @@ const initial = () => ({
   conflicts: 0,
   etag: 0,
   keys: {},
+  hiddenTopics: [],
 });
 let memory = initial();
 const topic = (id, title, kind = "project") => ({
@@ -177,6 +178,8 @@ async function handler(req, res) {
     : (q.get("topicId") ?? body?.topicId);
   const current = projects.find((t) => t.topicId === project);
   if (!current) return fail(404, "SERVICE_RESOURCE_NOT_FOUND");
+  if (state.hiddenTopics?.includes(project))
+    return fail(404, "SERVICE_RESOURCE_NOT_FOUND");
   const docs = documents(state, project);
   if (path === "/topics/" + project && !post) return reply(200, current);
   if (path.endsWith("/knowledge-revision") && !post) {

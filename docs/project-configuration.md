@@ -10,6 +10,15 @@ ontology:
   topicId: 11111111-1111-4111-8111-111111111111
 ```
 
+토픽을 여러 개 연결했다면 `topicId` 대신 `topicIds`에 UUID를 나열한다. 둘을 함께 쓸 수 없고, 순서는 대조 결과에 영향을 주지 않는다.
+
+```yaml
+ontology:
+  topicIds:
+    - 11111111-1111-4111-8111-111111111111
+    - 22222222-2222-4222-8222-222222222222
+```
+
 `workspace`와 `project`에는 Cloud PM의 내부 ID, `topicId`에는 온톨로지 프로젝트 UUID를 넣는다. 이 파일은 기존 프로젝트에 연결된 저장소 안에서만 적용된다. 파일을 추가해도 프로젝트·태스크·권한을 자동 생성하거나 저장소를 추가하지 않는다. 정책·용어의 본문을 YAML에 복제하지 않는다.
 
 먼저 [온톨로지 설정](ontology.md)에서 프로젝트를 연결한다. 서버에 저장한 UUID와 동일한 `ontology.topicId`를 각 연결 저장소의 YAML에 명시한다. 개발자가 파일을 머지하면 Cloud PM이 저장소별 일치 여부를 표시한다. YAML을 변경하거나 삭제해도 서버 연결은 자동으로 바뀌지 않는다.
@@ -40,7 +49,7 @@ GitHub 동기화 또는 기본 브랜치 push 웹훅이 동일 커밋의 프로�
 - `GET /api/tasks/configuration?task=<ID>`: 프로젝트에서 상속한 연결과 해당 태스크 완료 조건.
 - MCP: `get_project_configuration`, `get_task_configuration`. 읽기 권한으로 사용하며 웹과 같은 서비스를 호출한다.
 
-응답의 `configuration.status`는 파일 상태를 나타낸다. 선언이 없으면 `unconfigured`, 정상이면 `configured`, UUID가 여러 개면 `conflict`, 파일 검증 오류가 있으면 `invalid`다. `sources`에 저장소·경로·브랜치·커밋 SHA·색인 시각·UUID를 제공한다. 태스크에는 `inheritedFrom`과 `completion`이 추가된다. `completion`은 유일하고 현재 프로젝트 저장소 범위 안인 조건만 반환한다.
+응답의 `configuration.status`는 파일 상태를 나타낸다. 선언이 없으면 `unconfigured`, 정상이면 `configured`, 저장소마다 선언한 토픽 목록이 다르면 `conflict`, 파일 검증 오류가 있으면 `invalid`다. `sources`에 저장소·경로·브랜치·커밋 SHA·색인 시각·UUID를 제공한다. 태스크에는 `inheritedFrom`과 `completion`이 추가된다. `completion`은 유일하고 현재 프로젝트 저장소 범위 안인 조건만 반환한다.
 
 모든 응답은 `Cache-Control: no-store`이며 미인증 401, 잘못된 입력 400, 없는 항목·접근 불가 404다. 다른 워크스페이스의 설정은 제외한다. 읽기 요청은 외부 API나 업무 데이터를 수정하지 않는다.
 

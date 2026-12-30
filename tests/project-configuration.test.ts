@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  declaredTopics,
   parseProjectYaml,
   type RepositoryConfiguration,
 } from "../src/configuration/project";
@@ -96,12 +97,24 @@ test("프로젝트 공통 연결에는 태스크 목록이 필요 없고 본문�
     "customer-platform",
   );
   assert.deepEqual(parseProjectYaml(stringify(manifest)).tasks, []);
+  const second = "22222222-2222-4222-8222-222222222222";
+  assert.deepEqual(
+    declaredTopics(
+      parseProjectYaml(
+        stringify({ ...manifest, ontology: { topicIds: [second, topicId] } }),
+      ),
+    ),
+    [second, topicId],
+  );
   const valid = stringify({ ...manifest, tasks: [entry] });
   for (const text of [
     valid + "\nversion: 1",
     valid + "\n---\nversion: 1",
     valid.replace("project: p", "project: &p p").replace("task: t", "task: *p"),
     stringify({ ...manifest, ontology: { topicId: "not-a-uuid" } }),
+    stringify({ ...manifest, ontology: { topicIds: [] } }),
+    stringify({ ...manifest, ontology: { topicIds: [topicId, topicId] } }),
+    stringify({ ...manifest, ontology: { topicId, topicIds: [topicId] } }),
     stringify({ ...manifest, policies: [{ content: "원본 복제 금지" }] }),
     stringify({ ...manifest, tasks: [{ ...entry, project: "another" }] }),
     " ".repeat(65537),
@@ -166,7 +179,7 @@ test("프로젝트 파일만 있는 저장소에서 공통 식별자를 상속�
   const { client, requests } = fixture({ legacyMissing: true });
   const loaded = await client.loadTasks("org/repo");
   assert.deepEqual(loaded.errors, []);
-  assert.equal(loaded.project?.definition.ontology?.topicId, topicId);
+  assert.deepEqual(declaredTopics(loaded.project!.definition), [topicId]);
   assert.equal(loaded.tasks[0]?.definition.workspace, "main");
   assert.equal(loaded.tasks[0]?.definition.project, "p");
   assert.equal(loaded.tasks[0]?.definition.feature, undefined);

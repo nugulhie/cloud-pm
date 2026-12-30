@@ -104,7 +104,10 @@ async function migrationPlan(
           409,
         );
     }
-    checked.push({ project, link, topicId: link.data.topicId, snapshot });
+    const topics = snapshot.topics.filter((t) =>
+      t.documents.some((d) => d.docId === input.docId),
+    );
+    checked.push({ project, link, topics, snapshot });
   }
   const key = JSON.stringify(
     checked.map((c) => [c.project, c.link.revision, c.snapshot.revision]),
@@ -121,16 +124,14 @@ export async function mapDocument(
 ) {
   const plan = await migrationPlan(store, actor, client, input);
   await checkRate(store, client);
-  for (const { link, topicId, snapshot } of plan.checked) {
-    try {
-      if (
-        (await client.revision(topicId, snapshot.revision)) !==
-        snapshot.revision
-      )
-        changed();
-    } catch (error) {
-      await recordFailure(store, client, link, error);
-      throw error;
+  for (const { link, topics } of plan.checked) {
+    for (const { topicId, revision } of topics) {
+      try {
+        if ((await client.revision(topicId, revision)) !== revision) changed();
+      } catch (error) {
+        await recordFailure(store, client, link, error, topicId);
+        throw error;
+      }
     }
   }
   return store.transaction(async (tx) => {

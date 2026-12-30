@@ -15,6 +15,7 @@ import {
   cachedSnapshot,
   checkRevision,
   connection,
+  linkedTopics,
   linkKind,
   lockWorkspace,
   manager,
@@ -22,6 +23,7 @@ import {
   requireProject,
   mappingKind,
   type Connection,
+  type LinkedTopic,
   type Mapping,
 } from "./storage";
 import { checkRate, ontologyLease, recordFailure, syncProject } from "./sync";
@@ -35,6 +37,23 @@ function remote() {
       503,
     );
   return client;
+}
+
+function withTopics(link: Connection, topics: LinkedTopic[]): Connection {
+  return {
+    ...link,
+    topicId: topics[0]!.topicId,
+    title: topics[0]!.title,
+    topics,
+  };
+}
+function linkResult({ data, revision }: Stored<Connection>) {
+  return {
+    project: data.id,
+    topicId: data.topicId,
+    topicIds: linkedTopics(data).map((t) => t.topicId),
+    revision,
+  };
 }
 
 export class Ontology {
@@ -69,53 +88,66 @@ export class Ontology {
     if (!link?.data.topicId || !snapshot)
       throw new DomainError("프로젝트 연결과 동기화 상태를 확인하세요.", 409);
     await checkRate(this.store, client);
+    let searching: string | undefined;
     try {
-      const result = await client.search(
-        link.data.topicId,
-        snapshot.revision,
-        query,
-      );
       const mappings = (await this.store.list<Mapping>(mappingKind)).map(
         (m) => m.data,
       );
-      const docs = projectDocuments(
-        query.project,
-        snapshot.documents,
-        mappings,
-      );
-      const seen = new Set<string>();
-      const items = result.results.map((r) => {
-        const match = docs.find((d) => d.data.ontology?.docId === r.docId);
-        if (
-          !match ||
-          match.data.ontology?.versionId !== r.versionId ||
-          match.data.ontology.sourceStatus !== r.status ||
-          match.data.name !== r.title ||
-          match.data.kind !==
-            (query.type === "policy" ? "policy" : "glossary") ||
-          (query.status && match.data.status !== query.status) ||
-          seen.has(r.docId)
-        )
-          malformed();
-        seen.add(r.docId);
-        return { ...r, id: match.data.id };
-      });
+      const found = new Map<
+        string,
+        Awaited<ReturnType<OntologyClient["search"]>>["results"][number] & {
+          id: string;
+        }
+      >();
+      for (const topic of snapshot.topics) {
+        if (topic.missing) continue;
+        searching = topic.topicId;
+        const result = await client.search(
+          topic.topicId,
+          topic.revision,
+          query,
+        );
+        const docs = projectDocuments(query.project, topic.documents, mappings);
+        const seen = new Set<string>();
+        for (const r of result.results) {
+          const match = docs.find((d) => d.data.ontology?.docId === r.docId);
+          if (
+            !match ||
+            match.data.ontology?.versionId !== r.versionId ||
+            match.data.ontology.sourceStatus !== r.status ||
+            match.data.name !== r.title ||
+            match.data.kind !==
+              (query.type === "policy" ? "policy" : "glossary") ||
+            (query.status && match.data.status !== query.status) ||
+            seen.has(r.docId)
+          )
+            malformed();
+          seen.add(r.docId);
+          const other = found.get(r.docId);
+          if (!other || other.score < r.score)
+            found.set(r.docId, { ...r, id: match.data.id });
+        }
+      }
+      // 토픽이 하나면 원격 순서를 유지하고, 여러 개면 같은 서비스의 점수로 합친다.
+      const items = [...found.values()];
+      if (snapshot.topics.length > 1) items.sort((a, b) => b.score - a.score);
+      items.splice(query.topK);
       await requireProject(this.store, this.actor, query.project);
       checkRevision(await connection(this.store, query.project), link.revision);
       if (
         cachedSnapshot(
           (await caches(this.store, [query.project]))[0],
           client.fingerprint,
-        )?.revision !== result.revision
+        )?.revision !== snapshot.revision
       )
         throw new DomainError("문서가 변경되었습니다. 다시 검색하세요.", 409);
-      return { revision: result.revision, results: items };
+      return { revision: snapshot.revision, results: items };
     } catch (error) {
       if (
         error instanceof OntologyError &&
         ["missing", "denied", "limited", "changed"].includes(error.code)
       )
-        await recordFailure(this.store, client, link, error);
+        await recordFailure(this.store, client, link, error, searching);
       throw error;
     }
   }
@@ -152,10 +184,17 @@ export class Ontology {
         this.actor.name,
         current?.revision,
       );
-      await tx.query(
-        "DELETE FROM ontology_cache WHERE workspace_id=$1 AND project_id=$2",
-        [tx.workspaceId, value.id],
-      );
+      // 토픽 추가·일부 해제는 재수집 전까지 자료를 숨기되 변경 검토의 비교 기준은 남긴다.
+      if (current?.data.topicId && value.topicId)
+        await tx.query(
+          "UPDATE ontology_cache SET connection_revision=$3,status='pending',checked_at=NULL,retry_at=NULL WHERE workspace_id=$1 AND project_id=$2",
+          [tx.workspaceId, value.id, saved!.revision],
+        );
+      else
+        await tx.query(
+          "DELETE FROM ontology_cache WHERE workspace_id=$1 AND project_id=$2",
+          [tx.workspaceId, value.id],
+        );
       return saved!;
     });
   }
@@ -205,8 +244,13 @@ export class Ontology {
     const linkInput = operation === "link" ? api.linkInput.parse(input) : null;
     const createInput =
       operation === "create" ? api.createInput.parse(input) : null;
+    const unlinkInput =
+      operation === "unlink" ? api.unlinkInput.parse(input) : null;
     const { project, revision } =
-      linkInput ?? createInput ?? api.connectionInput.parse(input);
+      linkInput ??
+      createInput ??
+      unlinkInput ??
+      api.connectionInput.parse(input);
     await requireProject(this.store, this.actor, project);
     const lease = await ontologyLease(this.store, project);
     try {
@@ -218,8 +262,19 @@ export class Ontology {
           throw new DomainError("연결 해제 권한이 필요합니다.", 403);
         if (!current?.data.topicId && !current?.data.pending)
           throw new DomainError("연결이 없습니다.", 409);
-        const saved = await this.save({ id: project, topicId: null }, revision);
-        return { project, topicId: null, revision: saved.revision };
+        const linked = linkedTopics(current.data);
+        const topics = unlinkInput?.topicId
+          ? linked.filter((t) => t.topicId !== unlinkInput.topicId)
+          : [];
+        if (unlinkInput?.topicId && topics.length === linked.length)
+          throw new DomainError("연결되지 않은 토픽입니다.", 409);
+        const saved = await this.save(
+          topics.length
+            ? withTopics(current.data, topics)
+            : { id: project, topicId: null },
+          revision,
+        );
+        return linkResult(saved);
       }
       const client = remote();
       await checkRate(this.store, client);
@@ -257,22 +312,32 @@ export class Ontology {
         const topicId =
           linkInput?.topicId ??
           (await this.createOrRecover(client, link!, operation === "recover"));
+        const linked = linkedTopics(current?.data);
+        if (linked.some((t) => t.topicId === topicId))
+          return linkResult(current!);
+        if (linked.length >= api.topicLimit)
+          throw new DomainError(
+            `프로젝트에는 토픽을 ${api.topicLimit}개까지 연결할 수 있습니다.`,
+            409,
+          );
         const topic = await client.project(topicId);
-        if (topicId === current?.data.topicId)
-          return { project, topicId, revision };
         await lease.check();
         const saved = await this.save(
-          {
-            id: project,
-            topicId,
-            title: topic.title,
-            ...(link?.data.pending
-              ? { externalTopicKey: link.data.pending.externalTopicKey }
-              : {}),
-          },
+          withTopics(
+            {
+              id: project,
+              topicId,
+              ...(link?.data.pending
+                ? { externalTopicKey: link.data.pending.externalTopicKey }
+                : current?.data.externalTopicKey
+                  ? { externalTopicKey: current.data.externalTopicKey }
+                  : {}),
+            },
+            [...linked, { topicId, title: topic.title }],
+          ),
           link?.revision ?? 0,
         );
-        return { project, topicId, revision: saved.revision };
+        return linkResult(saved);
       } catch (error) {
         await recordFailure(this.store, client, undefined, error);
         throw error;

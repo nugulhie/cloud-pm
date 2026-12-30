@@ -13,7 +13,11 @@ export const topicsQuery = projectQuery.extend({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export const connectionInput = projectQuery.extend({ revision: count });
+export const topicLimit = 10;
 export const linkInput = connectionInput.extend({ topicId: uuid });
+export const unlinkInput = connectionInput.extend({
+  topicId: uuid.optional(),
+});
 export const createInput = connectionInput.extend({
   parentTopicId: uuid,
   title: line.max(200),

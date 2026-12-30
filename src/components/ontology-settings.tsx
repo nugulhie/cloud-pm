@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Service } from "../core/service";
 import type { Project } from "../core/model";
+import { topicLimit } from "../ontology/contract";
 import EditorDialog from "./editor-dialog";
 
 type Config = Awaited<ReturnType<Service["getProjectConfiguration"]>>;
@@ -18,7 +19,7 @@ type Candidates = {
   limit: number;
   total: number;
 };
-type Mode = "current" | "project" | "area" | "replace" | "unlink";
+type Mode = "current" | "project" | "area" | "unlink";
 const labels: Record<string, string> = {
   match: "일치",
   missing: "UUID 누락",
@@ -46,18 +47,20 @@ export function syncLabel(status: string | null) {
 }
 
 const inheritance =
-  "이 프로젝트의 모든 태스크와 하위 태스크가 같은 정책과 용어를 참조합니다.";
+  "이 프로젝트의 모든 태스크와 하위 태스크가 연결한 온톨로지 프로젝트의 정책과 용어를 함께 참조합니다.";
 
 function RepositoryChecks({ config }: { config: Config }) {
   const [copied, setCopied] = useState("");
-  const { repositories, topicId } = config.connection;
+  const { repositories, topicId, topics } = config.connection;
   const matches = repositories.filter((r) => r.status === "match").length;
   const yaml = [
     "version: 1",
     "workspace: " + JSON.stringify(config.workspace),
     "project: " + JSON.stringify(config.project),
     "ontology:",
-    "  topicId: " + topicId,
+    ...(topics.length > 1
+      ? ["  topicIds:", ...topics.map((t) => "    - " + t.topicId)]
+      : ["  topicId: " + topicId]),
   ].join("\n");
   if (!repositories.length)
     return (
@@ -82,9 +85,8 @@ function RepositoryChecks({ config }: { config: Config }) {
             <div>
               <strong>{row.repository}</strong>
               {row.commitSha && <code>{row.commitSha.slice(0, 7)}</code>}
-              {row.yamlTopicId && row.status !== "match" && (
-                <small>{row.yamlTopicId}</small>
-              )}
+              {row.status !== "match" &&
+                row.yamlTopicIds.map((id) => <small key={id}>{id}</small>)}
             </div>
             <span
               className={
@@ -148,6 +150,9 @@ export default function OntologySettings({
   const [mode, setMode] = useState<Mode>("current");
   const [query, setQuery] = useState("");
   const [choice, setChoice] = useState<Topic>();
+  // 지정하지 않으면 모든 연결을 해제한다.
+  const [removing, setRemoving] =
+    useState<Config["connection"]["topics"][number]>();
   const [page, setPage] = useState<Candidates>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -214,7 +219,8 @@ export default function OntologySettings({
     setQuery("");
     setError("");
     setNotice("");
-    if (next !== "replace") setChoice(undefined);
+    setChoice(undefined);
+    setRemoving(undefined);
     setMode(next);
   }
   const submitting = useRef(false);
@@ -237,10 +243,11 @@ export default function OntologySettings({
         });
         linked = action !== "unlink";
         change("current");
+        if (action === "unlink")
+          setNotice("연결을 해제했습니다. 원본과 기존 참조는 보존됩니다.");
       }
-      if (action !== "unlink") {
+      if (action !== "unlink" || (removing && c.topics.length > 1))
         await api("ontology/sync", { project: id });
-      } else setNotice("연결을 해제했습니다. 원본과 기존 참조는 보존됩니다.");
     } catch (e) {
       setError((linked ? "연결을 저장했습니다. " : "") + (e as Error).message);
     } finally {
@@ -293,8 +300,42 @@ export default function OntologySettings({
           <>
             {c.topicId ? (
               <div className="ontology-current">
-                <h3>{c.title ?? "연결된 프로젝트"}</h3>
-                <code>{c.topicId}</code>
+                <h3>연결된 온톨로지 프로젝트 {c.topics.length}개</h3>
+                <ul className="ontology-topics">
+                  {c.topics.map((t) => (
+                    <li key={t.topicId}>
+                      <div>
+                        <strong>{t.title ?? "이름 확인 불가"}</strong>
+                        <code>{t.topicId}</code>
+                        <small
+                          className={
+                            t.availability === "ready"
+                              ? undefined
+                              : "ontology-warning"
+                          }
+                        >
+                          {t.documentCount === null
+                            ? syncLabel(t.availability)
+                            : "정책과 용어 " + t.documentCount + "개"}
+                        </small>
+                      </div>
+                      {c.canManage && c.topics.length > 1 && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={busy}
+                          aria-label={(t.title ?? t.topicId) + " 연결 해제"}
+                          onClick={() => {
+                            change("unlink");
+                            setRemoving(t);
+                          }}
+                        >
+                          해제
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
                 <p
                   role="status"
                   className={
@@ -305,7 +346,11 @@ export default function OntologySettings({
                 >
                   {syncLabel(c.availability)}
                   {c.documentCount !== null &&
-                    " · 정책과 용어 " + c.documentCount + "개"}
+                    (c.topics.length > 1
+                      ? " · 중복을 제외한 정책과 용어 "
+                      : " · 정책과 용어 ") +
+                      c.documentCount +
+                      "개"}
                 </p>
                 {c.checkedAt && (
                   <small>
@@ -347,18 +392,25 @@ export default function OntologySettings({
                   생성 요청 복구
                 </button>
               )}
-              {c.enabled && c.canConfigure && !c.pending && (
-                <button disabled={busy} onClick={() => change("project")}>
-                  {c.topicId ? "연결 교체" : "프로젝트 찾기"}
-                </button>
-              )}
+              {c.enabled &&
+                c.canConfigure &&
+                !c.pending &&
+                c.topics.length < topicLimit && (
+                  <button disabled={busy} onClick={() => change("project")}>
+                    {c.topicId ? "연결 추가" : "프로젝트 찾기"}
+                  </button>
+                )}
               {c.canManage && (c.topicId || c.pending) && (
                 <button
                   disabled={busy}
                   className="button danger"
                   onClick={() => change("unlink")}
                 >
-                  {c.pending ? "생성 대기 해제" : "연결 해제"}
+                  {c.pending
+                    ? "생성 대기 해제"
+                    : c.topics.length > 1
+                      ? "모두 해제"
+                      : "연결 해제"}
                 </button>
               )}
             </div>
@@ -422,19 +474,17 @@ export default function OntologySettings({
                         </button>
                       ) : (
                         <button
-                          onClick={() => {
-                            if (c?.topicId) {
-                              setChoice(t);
-                              change("replace");
-                            } else void run("link", { topicId: t.topicId });
-                          }}
-                          disabled={busy || t.topicId === c?.topicId}
+                          onClick={() =>
+                            void run("link", { topicId: t.topicId })
+                          }
+                          disabled={
+                            busy ||
+                            c?.topics.some((x) => x.topicId === t.topicId)
+                          }
                         >
-                          {t.topicId === c?.topicId
+                          {c?.topics.some((x) => x.topicId === t.topicId)
                             ? "연결됨"
-                            : c?.topicId
-                              ? "교체 선택"
-                              : "연결"}
+                            : "연결"}
                         </button>
                       )}
                     </li>
@@ -549,19 +599,19 @@ export default function OntologySettings({
             </div>
           </>
         )}
-        {(mode === "replace" || mode === "unlink") && (
+        {mode === "unlink" && (
           <>
             <h3>
-              {mode === "replace"
-                ? choice?.title + " 연결로 교체하시겠습니까?"
+              {removing
+                ? (removing.title ?? removing.topicId) +
+                  " 연결을 해제하시겠습니까?"
                 : c?.pending
                   ? "생성 대기를 해제하시겠습니까?"
-                  : "온톨로지 연결을 해제하시겠습니까?"}
+                  : "온톨로지 연결을 모두 해제하시겠습니까?"}
             </h3>
             <p>
-              {mode === "replace" && inheritance + " "}원격 프로젝트와 기존 PRD
-              참조는 유지됩니다. 현재 연결에서만 보이는 정책과 용어는 더 이상
-              표시되지 않습니다.
+              원격 프로젝트와 기존 PRD 참조는 유지됩니다. 이 연결에서만 보이는
+              정책과 용어는 더 이상 표시되지 않습니다.
             </p>
             {c?.pending && (
               <p>
@@ -577,12 +627,13 @@ export default function OntologySettings({
                 disabled={busy}
                 className="button danger"
                 onClick={() =>
-                  void (mode === "replace"
-                    ? run("link", { topicId: choice?.topicId })
-                    : run("unlink"))
+                  void run(
+                    "unlink",
+                    removing ? { topicId: removing.topicId } : {},
+                  )
                 }
               >
-                {mode === "replace" ? "교체 확인" : "해제 확인"}
+                해제 확인
               </button>
             </div>
           </>

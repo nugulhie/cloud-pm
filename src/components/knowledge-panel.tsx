@@ -57,6 +57,15 @@ export default function KnowledgePanel({
     projects.find((p) => p.data.id === selected)?.data ??
     (projects.length === 1 ? projects[0]?.data : undefined);
   const link = ontology.connections.find((c) => c.project === project?.id);
+  const sourceTopics = ({
+    data: { ontology: source },
+  }: Stored<KnowledgeEntry>) =>
+    source &&
+    ontology.connections
+      .find((c) => c.project === source.project)
+      ?.topics.filter((t) => t.docIds.includes(source.docId))
+      .map((t) => t.title)
+      .join(", ");
   const [settings, setSettings] = useState(false);
   const [mapping, setMapping] = useState<Stored<KnowledgeEntry>>();
   const [search, setSearch] = useState<{
@@ -383,6 +392,9 @@ export default function KnowledgePanel({
               <MarkdownBody body={row.data.content} repository="" />
               {row.data.ontology && (
                 <div className="ontology-source">
+                  {sourceTopics(row) && (
+                    <small>온톨로지 프로젝트 {sourceTopics(row)}</small>
+                  )}
                   <small>
                     원본 문서 <code>{row.data.ontology.docId}</code>
                   </small>

@@ -8,11 +8,18 @@ import {
   OntologyError,
   type OntologyClient,
 } from "./client";
-import { collectSnapshot, type Snapshot } from "./snapshot";
+import {
+  checkMerged,
+  collectSnapshot,
+  mergeTopics,
+  type Snapshot,
+  type TopicSnapshot,
+} from "./snapshot";
 import {
   caches,
   checkRevision,
   connection,
+  linkedTopics,
   lockWorkspace,
   mappingKind,
   pollingInterval,
@@ -58,33 +65,53 @@ async function generation(store: Store, client: OntologyClient, lock = false) {
   return row?.generation;
 }
 
+// 토픽 비공개를 확인하면 같은 토픽을 쓰는 캐시를 즉시 숨긴다. 다른 토픽도 연결한 프로젝트는 바로 재수집해 남은 자료만 보여 준다.
+async function hideTopic(
+  store: Store,
+  client: OntologyClient,
+  topicId: string,
+) {
+  await store.transaction(async (tx) => {
+    await tx.query(
+      "INSERT INTO ontology_service_state(credential,generation) VALUES($1,1) ON CONFLICT(credential) DO UPDATE SET generation=ontology_service_state.generation+1",
+      [client.fingerprint],
+    );
+    await tx.query(
+      `UPDATE ontology_cache c SET
+         status=CASE WHEN jsonb_array_length(COALESCE(l.data->'topics','[]'))>1 THEN 'pending' ELSE 'missing' END,
+         checked_at=CASE WHEN jsonb_array_length(COALESCE(l.data->'topics','[]'))>1 THEN NULL ELSE c.checked_at END
+       FROM records l WHERE l.workspace_id=c.workspace_id AND l.kind='ontology-link' AND l.id=c.project_id
+         AND (l.data->>'topicId'=$1 OR l.data->'topics' @> jsonb_build_array(jsonb_build_object('topicId',$1::text)))
+         AND NOT COALESCE(c.snapshot->'topics' @> jsonb_build_array(jsonb_build_object('topicId',$1::text,'missing',true)),false)
+         AND c.credential=$2`,
+      [topicId, client.fingerprint],
+    );
+  });
+}
+
 // 인증 회수가 확인되면 동일한 서비스 자격을 쓰는 다른 프로젝트의 캐시도 즉시 차단한다.
 export async function recordFailure(
   store: Store,
   client: OntologyClient,
   link: Stored<Connection> | undefined,
   error: unknown,
+  topicId = link?.data.topicId,
 ) {
   if (!(error instanceof OntologyError)) return;
-  if (
-    error.code === "denied" ||
-    (error.code === "missing" && link?.data.topicId)
-  ) {
+  if (error.code === "missing" && link && topicId) {
+    await hideTopic(store, client, topicId);
+    if (linkedTopics(link.data).length > 1) return;
+  }
+  if (error.code === "denied") {
     await store.transaction(async (tx) => {
       await tx.query(
         "INSERT INTO ontology_service_state(credential,generation) VALUES($1,1) ON CONFLICT(credential) DO UPDATE SET generation=ontology_service_state.generation+1",
         [client.fingerprint],
       );
-      if (error.code === "denied")
-        await tx.query(
-          "UPDATE ontology_cache SET status='denied' WHERE credential=$1",
-          [client.fingerprint],
-        );
-      else
-        await tx.query(
-          "UPDATE ontology_cache c SET status='missing' FROM records l WHERE l.workspace_id=c.workspace_id AND l.kind='ontology-link' AND l.id=c.project_id AND l.data->>'topicId'=$1 AND c.credential=$2",
-          [link!.data.topicId, client.fingerprint],
-        );
+      await tx.query(
+        "UPDATE ontology_cache SET status='denied' WHERE credential=$1",
+        [client.fingerprint],
+      );
     });
   }
   if (error.code === "limited") {
@@ -107,14 +134,52 @@ export async function recordFailure(
   );
 }
 
+// 한 토픽만 접근할 수 없으면 그 자료만 제외한다. 모든 토픽을 볼 수 없으면 실패로 처리한다.
+async function collectTopics(
+  store: Store,
+  client: OntologyClient,
+  source: OntologyClient,
+  link: Stored<Connection>,
+  previous: TopicSnapshot[],
+  reuse: boolean,
+) {
+  const linked = linkedTopics(link.data);
+  const topics: TopicSnapshot[] = [];
+  const hidden: string[] = [];
+  let failure: unknown;
+  for (const { topicId } of linked) {
+    const old = previous.find((t) => t.topicId === topicId);
+    const usable = old?.missing ? undefined : old;
+    try {
+      const next = await collectSnapshot(source, topicId, usable, reuse);
+      topics.push(next === usable ? usable! : { topicId, ...next });
+    } catch (error) {
+      const missing =
+        error instanceof OntologyError && error.code === "missing";
+      if (!missing || linked.length === 1) {
+        await recordFailure(store, client, link, error, topicId);
+        throw error;
+      }
+      failure = error;
+      if (!old?.missing) hidden.push(topicId);
+      topics.push(
+        old?.missing
+          ? old
+          : { topicId, revision: "missing", documents: [], missing: true },
+      );
+    }
+  }
+  for (const topicId of hidden) await hideTopic(store, client, topicId);
+  if (topics.every((t) => t.missing)) throw failure;
+  return { topics, hidden: hidden.length };
+}
+
 async function reviewChanges(
   store: Store,
   project: string,
   previous: Snapshot,
   current: Snapshot,
 ) {
-  const changed = current.documents.filter((d) => d.revision > 1);
-  if (!changed.length) return;
   const mappings = (await store.list<Mapping>(mappingKind)).map((m) => m.data);
   const ids = new Set(mappings.map((m) => m.id));
   const local = (await store.list<KnowledgeEntry>("knowledge")).filter(
@@ -130,7 +195,8 @@ async function reviewChanges(
   const originals = new Map(before.map((r) => [r.data.id, r]));
   for (const next of after) {
     const old = originals.get(next.data.id);
-    if (!old || old.revision === next.revision) continue;
+    // 내용이 같은 문서는 captureDocumentChange에서 제외한다.
+    if (!old) continue;
     await captureDocumentChange(
       store,
       { name: "온톨로지", role: "write" },
@@ -188,18 +254,30 @@ export async function syncProject(
       : client.forWorker((error) =>
           recordFailure(store, client, undefined, error),
         );
-    let snapshot: Snapshot;
-    try {
-      snapshot = await collectSnapshot(
-        source,
-        link.data.topicId,
-        previous,
-        cache?.status === "ready" && cache.credential === client.fingerprint,
-      );
-    } catch (error) {
-      await recordFailure(store, client, link, error);
-      throw error;
+    const { topics, hidden } = await collectTopics(
+      store,
+      client,
+      source,
+      link,
+      previous?.topics ?? [],
+      cache?.status === "ready" && cache.credential === client.fingerprint,
+    );
+    const changed =
+      topics.length !== previous?.topics.length ||
+      topics.some((t, i) => t !== previous.topics[i]);
+    const snapshot = changed ? mergeTopics({ topics }) : previous!;
+    if (changed && topics.length > 1) {
+      try {
+        checkMerged(snapshot);
+      } catch (error) {
+        await recordFailure(store, client, link, error);
+        throw error;
+      }
     }
+    // 위에서 직접 숨긴 토픽 수만큼만 세대가 늘어야 한다.
+    const expectedGeneration = String(
+      BigInt(initialGeneration!) + BigInt(hidden),
+    );
     await store.transaction(async (tx) => {
       await lockWorkspace(tx);
       if (actor) await requireProject(tx, actor, project);
@@ -207,12 +285,12 @@ export async function syncProject(
         throw new DomainError("프로젝트가 없습니다.", 404);
       checkRevision(await connection(tx, project), link.revision);
       await lease.check(tx);
-      if ((await generation(tx, client, true)) !== initialGeneration)
+      if (String(await generation(tx, client, true)) !== expectedGeneration)
         throw new DomainError(
           "수집 중 온톨로지 접근 범위가 변경되었습니다. 다시 동기화하세요.",
           409,
         );
-      if (previous && snapshot !== previous)
+      if (previous && changed)
         await reviewChanges(tx, project, previous, snapshot);
       await tx.query(
         "INSERT INTO ontology_cache(workspace_id,project_id,connection_revision,credential,status,checked_at,snapshot) VALUES ($1,$2,$3,$4,'ready',now(),$5::jsonb) ON CONFLICT(workspace_id,project_id) DO UPDATE SET credential=EXCLUDED.credential,status='ready',checked_at=now(),retry_at=NULL,snapshot=COALESCE(EXCLUDED.snapshot,ontology_cache.snapshot),connection_revision=EXCLUDED.connection_revision",
@@ -221,7 +299,7 @@ export async function syncProject(
           project,
           link.revision,
           client.fingerprint,
-          snapshot === previous ? null : JSON.stringify(snapshot),
+          changed ? JSON.stringify({ topics }) : null,
         ],
       );
     });
@@ -229,7 +307,7 @@ export async function syncProject(
       project,
       revision: snapshot.revision,
       count: snapshot.documents.length,
-      changed: snapshot !== previous,
+      changed,
     };
   } finally {
     await lease.close();

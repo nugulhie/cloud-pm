@@ -6302,6 +6302,7 @@ main > header {
 .ontology-settings li > :last-child {
   flex-shrink: 0;
 }
+.ontology-topics :is(code, small),
 .ontology-candidates code,
 .ontology-comparison code,
 .ontology-checks small {

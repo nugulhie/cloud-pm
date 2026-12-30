@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { id } from "../core/model";
+import { topicLimit, uuid } from "../ontology/contract";
 import {
   parseYaml,
   taskSchema,
@@ -11,8 +12,18 @@ export const projectConfigurationSchema = z.strictObject({
   version: z.literal(1),
   workspace: id,
   project: id,
+  // 토픽이 하나면 topicId, 여러 개면 topicIds를 쓴다.
   ontology: z
-    .strictObject({ topicId: z.string().uuid().toLowerCase() })
+    .union([
+      z.strictObject({ topicId: uuid }),
+      z.strictObject({
+        topicIds: z
+          .array(uuid)
+          .min(1)
+          .max(topicLimit)
+          .refine((ids) => new Set(ids).size === ids.length),
+      }),
+    ])
     .optional(),
   tasks: z
     .array(
@@ -24,6 +35,10 @@ export const projectConfigurationSchema = z.strictObject({
     .default([]),
 });
 export type ProjectConfiguration = z.infer<typeof projectConfigurationSchema>;
+export function declaredTopics({ ontology }: ProjectConfiguration) {
+  if (!ontology) return [];
+  return "topicIds" in ontology ? ontology.topicIds : [ontology.topicId];
+}
 export interface ConfigurationSource {
   repository: string;
   branch: string;

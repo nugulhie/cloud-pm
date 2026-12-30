@@ -32,10 +32,30 @@ test("프로젝트 연결·생성·이관 후 PRD에 원본을 선택해 변경�
   await expect(settings).toContainText("동기화 완료");
   await expect(settings.locator("pre")).toContainText("topicId: 00000002-");
   await expect(settings.getByText("색인 대기")).toHaveCount(3);
-  await button("연결 교체").click();
-  await button("교체 선택").click();
-  await expect(settings).toContainText("모든 태스크와 하위 태스크");
-  await button("취소").click();
+  await button("연결 추가").click();
+  await expect(button("연결됨")).toBeDisabled();
+  await button("연결").click();
+  await expect(settings.locator(".ontology-topics li")).toHaveCount(2);
+  await expect(settings).toContainText("중복을 제외한 정책과 용어 3개");
+  await expect(settings.locator("pre")).toContainText("topicIds:");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({
+    path: test.info().outputPath("topics-mobile.png"),
+    animations: "disabled",
+  });
+  expect(
+    await settings.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({
+    path: test.info().outputPath("topics.png"),
+    animations: "disabled",
+  });
+  await button("별도 서비스 연결 해제").click();
+  await expect(settings).toContainText("별도 서비스 연결을 해제");
+  await button("해제 확인").click();
+  await expect(settings.locator(".ontology-topics li")).toHaveCount(1);
+  await expect(settings).toContainText("동기화 완료");
   await button("연결 해제").click();
   await button("취소").click();
   await expect(settings).toContainText("예약 플랫폼");
@@ -47,9 +67,7 @@ test("프로젝트 연결·생성·이관 후 PRD에 원본을 선택해 변경�
   await settings.getByLabel("프로젝트 이름", { exact: true }).fill("통합 예약");
   await button("생성 후 연결").click();
   await expect(settings).toContainText("동기화 완료");
-  await expect(
-    settings.getByRole("heading", { name: "통합 예약" }),
-  ).toBeVisible();
+  await expect(settings.locator(".ontology-topics")).toContainText("통합 예약");
   await settings.getByRole("button", { name: "닫기" }).click();
   await button("정책 저장소").click();
   await expect(button("＋ 정책 등록")).toHaveCount(0);
