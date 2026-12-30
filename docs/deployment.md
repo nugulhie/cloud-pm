@@ -1,6 +1,6 @@
 # 운영 배포와 Claude 연결
 
-> 현재 운영 기준은 2026-11-09 개선 배포와 [정기 백업·복구 안내](backup-operations.md)다. 아래 날짜별 배포·정리 기록은 이력으로 유지한다. 현재 인스턴스는 `i-0d478cc462d8b6f4e`이며 기존 사용자·업무 데이터를 보존한다.
+> 현재 운영 서버는 `i-0d478cc462d8b6f4e`(ARM64)다. [EC2 구성](../compose.ec2.yaml)과 [정기 백업·복구 안내](backup-operations.md)를 따른다. 2026년 12월 30일 기준 루트 디스크는 64GiB이고 메모리 한도는 PostgreSQL 512MiB, 작업자 448MiB, 웹 320MiB다. 아래 날짜별 기록은 작업 당시의 구성이다.
 
 새 조직의 최초 소유자 설정과 기존 DB·GitHub 연결의 이전은 [운영 튜토리얼](operations-tutorial.md)을 따릅니다. 외부 PostgreSQL은 `compose.external-db.yaml`과 `deploy/external-db.env.example`을 사용합니다. 아래 `compose.production.yaml`은 서버 안의 DB를 함께 실행하는 구성입니다.
 
@@ -55,13 +55,11 @@ docker compose -p cloud-pm-production --env-file deploy/.env.production -f compo
 
 ## 사용자 연결
 
-1. 공개 웹 주소에서 계정을 등록하고 현재 워크스페이스를 선택합니다.
-2. 프로필에서 개인 MCP 토큰을 발급합니다. 조회 전용 역할이면 읽기 토큰을 사용합니다.
-3. **Claude MCP 연결**의 연결 점검으로 인증·도구 목록을 확인합니다. 입력 토큰은 화면 메모리에만 유지하며 점검은 프로젝트를 생성·수정하지 않습니다.
-4. Claude의 Customize → Connectors → Add custom connector에 `https://<DOMAIN>/api/mcp`를 등록합니다. Request headers에 `Authorization: Bearer <개인 MCP 토큰>`을 설정합니다. 현재 방식은 OAuth 로그인 대신 고정 헤더를 사용합니다.
-5. 대화에서 커넥터를 활성화하고 “현재 프로젝트 현황을 조회해 줘”로 확인합니다. 실제 Claude 계정에서의 응답을 확인한 뒤 연결 완료로 판단합니다.
+1. [Claude 조직 설정](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)에서 커넥터를 추가할 권한이 있는 사용자가 원격 MCP 주소 `https://<DOMAIN>/api/mcp`를 등록합니다. 운영 주소는 `https://cloud-pm.soldoc.co.kr/api/mcp`입니다. 인증 방식은 **OAuth**, 클라이언트 등록 방식은 **Automatic registration (DCR)**을 선택합니다. 개인 토큰을 조직 공용 인증 정보로 저장하지 마세요.
+2. 구성원 각자가 Claude에서 연결을 누르고, 회사 허용 네트워크의 브라우저에서 Cloud PM에 로그인합니다. 사용할 워크스페이스와 권한을 확인하고 승인합니다. 기본 권한은 조회 전용입니다.
+3. 대화에서 커넥터를 활성화하고 “현재 프로젝트 현황을 조회해 줘”로 확인합니다. 조직 설정에서 저장한 뒤에도 사용자별 연결과 도구 호출을 확인해야 합니다.
 
-프로필의 **현재 토큰의 최근 MCP 요청**에는 시간·클라이언트 이름·요청 종류를 표시합니다. 자체 점검·CLI 요청도 포함하므로 이 기록은 외부 Claude 연결 자체를 보증하지 않습니다. 토큰 회전·폐기 후 이전 토큰의 기록은 현재 연결로 표시하지 않습니다. 팀 공용 커넥터의 고정 자격 증명은 사용자들이 공유합니다. 사용자별 분리가 필요한 연결에는 각자의 개인 토큰을 사용하거나 별도의 OAuth 구성을 추가해야 합니다.
+개인 CLI에서 고정 Bearer 토큰을 사용하는 방법은 [MCP 연결 안내](mcp.md)를 따릅니다. 프로필의 **현재 토큰의 최근 MCP 요청**에는 자체 점검과 CLI 요청도 포함되므로 이 기록만으로 Claude의 원격 연결 여부를 판단할 수 없습니다.
 
 ## CLI 점검
 
@@ -357,3 +355,54 @@ Cloud PM 컨테이너·DB 볼륨·Docker 이미지 태그 74개를 삭제했다.
 기존 환경은 RELEASE만 변경하고 DB 이미지를 유지했다. 앞 배포는 직전·직후 계정 7개, 워크스페이스 2개, records 3426개, history 49164개가 일치했고, 뒤 배포는 records 3428개, history 49166개가 일치했다. 사전 DB·환경·compose는 `/var/backups/cloud-pm-agent/critique-fixes-20261123-arm64/`와 `.../critique-fixes-20261123b-arm64/`에 각각 181MB로 보관한다. 배포 후 앱·작업자·DB의 재시작과 OOM은 없고 디스크 사용률은 25%이며 백업·상태 관찰 타이머는 모두 active다. 작업자는 GitHub 저장소 보정 작업을 정상 처리한다.
 
 도메인에서 첫 화면 200(0.23초), `/api/health`, `?view=prd` 딥링크 200을 확인했다. 운영 번들을 내려받아 `skip-link`·`history-ledger`·`attention-settled`·`attention-bulk`·`min-height:44px`가 존재하고 13px 글자와 폐기한 hex 9종이 모두 0건임을 확인했다.
+
+## 2026년 12월 28~29일 디스크 복구와 PostgreSQL·작업자 메모리 조정
+
+루트 디스크가 가득 차 PostgreSQL이 WAL 파일을 생성하지 못했다. 이때 `/api/health`는 503, MCP 초기화는 500을 반환했다. 암호화 스냅샷을 만든 뒤 기존 EBS 볼륨과 XFS 파일시스템을 32GiB에서 64GiB로 확장했다. 원래 서버에서 PostgreSQL이 자동 복구를 마쳤고 29일 새벽에 정기 백업, 격리 복원 검증과 S3 업로드가 성공했다.
+
+디스크 복구 후에도 정기 동기화가 `records`를 갱신할 때 PostgreSQL 프로세스가 192MiB 컨테이너 한도에 걸려 종료됐다. 29일 13시 18분(한국 시간)에 실행 중인 DB와 EC2 Compose의 한도를 512MiB로 올렸다. 다음 동기화에서는 작업자가 192MiB 한도에 도달해 한 번 재시작했다. 14시 5분에 작업자 한도를 448MiB로 올렸고 웹은 320MiB를 유지했다.
+
+자동 재시도에서 11월 24일 이후의 변경분을 처리했다. 30일 오전 10시 8분까지 해당 저장소의 정기 동기화가 20회 완료됐고, 각 컨테이너의 한도를 올린 뒤 추가 메모리 부족 종료는 없었다. 이전 실패 587건은 이력에 남아 있어 운영 현황에 경고가 표시된다.
+
+짧은 DB 복구는 1분 간격의 헬스 체크 사이에 끝날 수 있다. 같은 DB 컨테이너에서 정기 동기화 전후의 `oom_kill` 증가 여부와 작업자 재시작 횟수, 해당 저장소의 마지막 동기화 성공 시각을 함께 확인한다. 운영 서버의 `/opt/cloud-pm-agent`에서 다음 명령으로 실제 한도와 누적 횟수를 읽을 수 있다.
+
+```sh
+docker compose --env-file .env.production -f compose.ec2.yaml exec -T db cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events
+docker inspect --format '{{.Name}} restarts={{.RestartCount}}' "$(docker compose --env-file .env.production -f compose.ec2.yaml ps -q worker)"
+```
+
+## 2026년 12월 30일 온톨로지 연동 코드 배포
+
+오전 10시 18분(한국 시간)에 커밋 `8c5259a`의 ARM64 웹과 작업자를 `ontology-20261230-8c5259a-arm64`로 배포했다. 직전 버전은 `critique-fixes-20261123b-arm64`다. 정기 동기화 61건이 완료되고 실행 중인 작업이 없을 때 교체했다. 기존 DB 컨테이너를 유지했고 교체 직전과 직후 계정 7개, 워크스페이스 2개, 레코드 5,979개, 이력 172,857개가 일치했다.
+
+배포 전 DB 덤프와 설정은 운영 서버의 `/var/backups/cloud-pm-agent/ontology-20261230-8c5259a-arm64/`에 보관했다. `database.sha256`으로 덤프를 검증할 수 있다. 앱을 이전 버전으로 되돌릴 때는 해당 폴더의 `.env.production`과 `rollback.yaml`을 사용하면 작업자 한도 448MiB가 유지된다. 임시 S3 전송본과 버킷을 정리했다.
+
+최초 배포 때는 서비스 연결을 보류해 HTTP와 MCP에서 프로젝트의 `connection.enabled`가 모두 `false`였다. 이후 같은 날 오전 11시에 아래와 같이 실서비스 조회를 활성화했다.
+
+교체 과정에서 외부 헬스 체크가 한 번 502를 반환한 뒤 정상화됐다. 같은 클라이언트에서 MCP ping과 도구 목록 조회가 22회 모두 성공했고, 점검 계정 기준으로 프로젝트·태스크 설정 2개와 온톨로지 도구 8개가 추가됐다.
+
+10시 20분에 작업자가 저장소 설정 색인 61건을 모두 첫 시도에 완료했다. 색인 형식은 모두 버전 2이고 처리 대기 중인 작업은 없었다. 별도 GitHub 원본 접근 상태는 60개가 `available`, 기존 1개가 `unavailable`이었다. 작업자 메모리 조정 후 커널의 추가 메모리 부족 종료는 없었다.
+
+## 2026년 12월 30일 온톨로지 실서비스 읽기 연결
+
+오전 11시 1분(한국 시간)에 운영 웹과 작업자에서 `https://ontology.soldoc.co.kr/api/service/v1/topics` 조회가 모두 200을 반환했다. `ONTOLOGY_BASE_URL`에는 `https://ontology.soldoc.co.kr`을 지정한다. 클라이언트가 `/api/service/v1`을 붙인다. HTTP와 MCP의 활성 프로젝트 후보 21개가 일치했다. 기존 Cloud PM 프로젝트의 토픽 UUID는 지정하지 않았다. 프로젝트별 정책·용어 수집은 [첫 연결](ontology.md#첫-연결과-역할) 후 시작된다.
+
+연결 시점에 전용 계정으로 조회한 21개 프로젝트에 공개된 `policy`와 `term`은 각각 0건이었다. 두 유형의 검색 요청은 성공했으며 실제 검색 결과의 내용은 검증하지 못했다. 표본 프로젝트의 전체 문서 59건과 버전 일치도 확인했다.
+
+전용 계정 `cloud-pm`에는 `topics:read`와 `knowledge:read`만 부여했다. 생성 권한은 없다. 토큰은 2027년 3월 30일 오전 10시 58분(한국 시간)에 만료된다. [서비스 자격 교체 절차](ontology.md#서버-준비)에 따라 만료 전에 웹과 작업자 양쪽에서 새 자격을 검증하고 이전 토큰을 폐기한다. 코드 배포 시점의 백업에는 이 연결 설정이 없으므로 복구 시 주의한다.
+
+## 2026년 12월 30일 참여 코드·승인제 배포와 솔닥 초대
+
+오후 1시 48분(한국 시간)에 웹만 `admissions-20261230-arm64`로 교체했다. 커밋 `8c5259a`에 아직 커밋하지 않은 참여 승인 변경을 더한 소스로 빌드했으며, 이미지의 `source.sha256` 라벨은 `862b8642ac858a3defb73e6fbb71b24f2609d0a3e4a4a0c6f6871b61900aee6f`다. DB와 작업자 컨테이너는 재시작하지 않았다. 작업자는 직전 이미지로 계속 실행 중이고, 같은 이미지에 새 릴리스 태그를 붙여 두었다. 교체 전후 계정 8개, 워크스페이스 2개, 멤버십 11개, 레코드 5,987개, 이력 173,306개가 일치했다.
+
+`workspace_join_codes`와 `workspace_admissions` 테이블이 추가됐다. 참여 코드를 발급한 워크스페이스에서는 초대 링크와 GitHub 조직을 통한 즉시 참여가 중지되고, 코드 신청과 개인 초대 모두 관리자 승인 후에 멤버가 된다.
+
+솔닥에 참여 코드를 발급하고 기본 워크스페이스에만 있던 5명에게 7일간 유효한 개인 초대를 보냈다. 코드는 솔닥 관리자가 **프로필 → 워크스페이스 → 초대·참여 코드**에서 확인한다.
+
+배포 전 DB 덤프와 설정은 운영 서버의 `/var/backups/cloud-pm-agent/admissions-20261230-arm64/`에 있다. 웹을 되돌릴 때는 해당 폴더의 `.env.production`을 복원하고 `app`만 다시 시작한다. 이전 버전의 웹은 참여 코드를 인식하지 않으므로, 되돌리면 솔닥의 GitHub 조직 즉시 참여가 다시 열린다.
+
+## 2026년 12월 30일 여러 온톨로지 토픽 연결 배포
+
+오후 2시 30분대(한국 시간)에 커밋 `3e0c394`의 ARM64 웹과 작업자를 `topics-20261230-3e0c394-arm64`로 함께 교체했다. 직전 릴리스는 `admissions-20261230-arm64`다. 실행 중인 동기화 작업이 없을 때 교체했고 DB 컨테이너는 재시작하지 않았다. 교체 전후 계정 9개, 워크스페이스 2개, 멤버십 13개, 레코드 5,998개가 일치했다.
+
+배포 전 DB 덤프와 설정은 운영 서버의 `/var/backups/cloud-pm-agent/topics-20261230-3e0c394-arm64/`에 있다. 되돌릴 때는 해당 폴더의 `.env.production`을 복원하고 웹과 작업자를 함께 다시 시작한다. 새 형식의 온톨로지 캐시는 [이전 버전으로 되돌릴 때](ontology.md#이전-버전으로-되돌릴-때)의 절차에 따라 삭제한다.
